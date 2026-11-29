@@ -1342,7 +1342,7 @@ async function registerForSession(sessionId, btn) {
   try {
     const r = await rpc('member_register_session', { p_session: sessionId });
     if (r.status === 'already registered') showToast("You're already registered for this session.", 'info');
-    else if (r.free) showToast("You're registered! Open Join options when Zoom access is ready.", 'success', 4500);
+    else if (r.free) showToast("You're registered! Joining opens 15 minutes before the scheduled start.", 'success', 4500);
     else showToast(`Registered! Pay the ${fmtMoney(r.fee)} fee and submit your reference number to unlock the Zoom link.`, 'success', 6000);
     await Promise.all([loadMemberData(), loadMemberPayments()]);
     if (!r.free && r.status !== 'already registered') openSubmitPayment(sessionId);
@@ -1377,12 +1377,12 @@ function openSessionView(sessionId) {
   let footer = `<button class="btn btn-ghost" onclick="closeMo('m-session-view')">← Back</button>`;
   if (s.is_registered) {
     note.style.display = 'block'; note.style.background = 'var(--green-l)'; note.style.color = 'var(--green)';
-    note.textContent = zoomReady(s) ? "You're registered. Open Join options to prepare for the meeting. Joining opens 15 minutes before the start."
+    note.textContent = zoomReady(s) ? "You're registered. You can join the session 15 minutes before the scheduled start."
       : s.payment_status === 'PENDING_PAYMENT' ? "You're registered. Your payment is waiting for confirmation."
       : zoomPaymentNeeded(s) ? "You're registered. Complete payment to unlock Zoom access."
       : "You're registered. Zoom access is not ready yet.";
     if (zoomPaymentNeeded(s) && s.payment_status !== 'PENDING_PAYMENT') footer += `<button class="btn btn-primary" onclick="closeMo('m-session-view');openSubmitPayment('${esc(s.session_id)}')">💳 Submit payment</button>`;
-    if (zoomReady(s)) footer += `<button class="btn btn-primary" onclick="closeMo('m-session-view');openJoinModal('${esc(s.session_id)}')">🎯 Join options</button>`;
+    if (zoomReady(s)) footer += `<button class="btn btn-primary" onclick="closeMo('m-session-view');openJoinModal('${esc(s.session_id)}')">🎯 Join Session</button>`;
   } else if (full) {
     note.style.display = 'block'; note.style.background = 'var(--red-l)'; note.style.color = 'var(--red-d)';
     note.textContent = 'This session is full.';
@@ -1404,7 +1404,10 @@ function openJoinModal(sessionId) {
   if (!s.is_registered) { openSessionView(sessionId); return; }
   const live = Date.now() >= new Date(s.start).getTime() - 15 * 60 * 1000
   && Date.now() < new Date(s.end).getTime();
-  setHtml('m-join-body', `You're joining: <strong>${esc(s.title)}</strong> with ${esc(s.speaker)}<br><br>📅 ${fmtDate(s.start)} · ${fmtTime(s.start)} · ${esc(s.duration)} min<br><br>You may wait in the Zoom waiting room until the host lets you in. Your attendance is recorded from Zoom automatically.`);
+  const joinInstructions = s.zoom_verified === true
+  ? "Your individual Zoom access will be prepared automatically when you join. Please use the Zoom account matching your registered GameChanger email."
+  : "Use the Zoom link provided for this session.";
+  setHtml('m-join-body', `You're joining: <strong>${esc(s.title)}</strong> with ${esc(s.speaker)}<br><br>📅 ${fmtDate(s.start)} · ${fmtTime(s.start)} · ${esc(s.duration)} min<br><br>${joinInstructions}<br><br>You may wait in the Zoom waiting room until the host admits you. Attendance will be verified using Zoom records after the session.`);
   let footer;
   if (!s.is_registered) footer = `<button class="btn btn-primary" onclick="closeMo('m-join-modal');registerForSession('${esc(s.session_id)}')">+ Register</button>`;
   else if (!zoomReady(s) && s.payment_status === 'PENDING_PAYMENT') footer = `<span class="badge bg-y">⏳ Payment sent — waiting for confirmation</span>`;
@@ -1413,9 +1416,6 @@ function openJoinModal(sessionId) {
   else if (live) footer = `<button class="btn btn-primary" onclick="handleJoinSession('${esc(s.session_id)}', this)">🚀 Join Now</button>`;
   else if (Date.now() >= new Date(s.end).getTime()) footer = `<span class="badge bg-gr">Session ended</span>`;
   else footer = `<span class="badge bg-b">🔒 Join opens 15 minutes before the scheduled start</span>`;
-  if (zoomReady(s) && s.zoom_verified === true && Date.now() < new Date(s.end).getTime()) {
-    footer = `<button class="btn btn-outline" onclick="prepareMemberZoom('${esc(s.session_id)}', this)">Prepare Zoom registration</button>` + footer;
-  }
   setHtml('m-join-footer', footer + `<button class="btn btn-ghost" onclick="closeMo('m-join-modal')">Close</button>`);
   openMo('m-join-modal');
 }
@@ -1443,23 +1443,7 @@ async function memberZoomRequest(action, sessionId) {
   }
   return data;
 }
-async function prepareMemberZoom(sessionId, btn) {
-  const s = (md().upcoming || []).find(x => x.session_id === sessionId);
-  if (!s || !s.is_registered || !zoomReady(s) || s.zoom_verified !== true) return;
-  const uid = loggedInUser?.uid;
-  const original = btn?.textContent;
-  if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
-  try {
-    const r = await memberZoomRequest('register', sessionId);
-    if (!uid || loggedInUser?.uid !== uid) return;
-    if (r?.registered !== true) throw new Error('Zoom registration could not be confirmed.');
-    showToast('Your individual Zoom registration is ready. Use Join Now when the joining window opens.', 'success', 6000);
-  } catch (e) {
-    showToast(e.message || 'Zoom registration failed.', 'error', 6000);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = original; }
-  }
-}
+
 async function handleJoinSession(sessionId, btn) {
   const s = (md().upcoming || []).find(x => x.session_id === sessionId);
   if (!s || !s.is_registered || !zoomReady(s)) { showToast('The Zoom link is not available yet.', 'info'); return; }
