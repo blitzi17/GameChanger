@@ -13,6 +13,14 @@ function equal(actual: unknown, expected: unknown, label = "value") {
 const adminId = "10000000-0000-0000-0000-000000000001";
 const sessionId = "20000000-0000-0000-0000-000000000001";
 const meetingId = "90000000001";
+const meetingUuid = "mock-meeting-uuid";
+const meetingCompletionReport = {
+  id: meetingId,
+  uuid: meetingUuid,
+  start_time: "2020-01-01T08:00:00Z",
+  end_time: "2020-01-01T09:00:00Z",
+  duration: 60,
+};
 const joinUrl = `https://zoom.us/j/${meetingId}`;
 const env = {
   SUPABASE_URL: "https://mock-supabase.invalid",
@@ -44,10 +52,14 @@ type Options = {
   futureEnd?: boolean;
   reportPages?: { data: unknown; status?: number }[];
   importFailure?: boolean;
+  meetingInstances?: unknown;
+  meetingReport?: unknown;
+  meetingReportStatus?: number;
 };
 async function scenario(action: string, opts: Options = {}) {
   const saved = Object.entries(env).map(([k]) => [k, Deno.env.get(k)] as const);
-  const calls: { key: string; body: any; auth: string | null }[] = [];
+  // deno-lint-ignore no-explicit-any
+const calls: { key: string; body: any; auth: string | null }[] = [];
   const unexpected: string[] = [];
   let pageIndex = 0;
   const pageTokens: (string | null)[] = [];
@@ -57,9 +69,7 @@ async function scenario(action: string, opts: Options = {}) {
     title: "Mock session",
     description: "",
     start: "2030-01-01T08:00:00Z",
-    end: opts.futureEnd
-      ? "2099-01-01T09:00:00Z"
-      : "2020-01-01T09:00:00Z",
+    end: opts.futureEnd ? "2099-01-01T09:00:00Z" : "2020-01-01T09:00:00Z",
     duration: 60,
     status: opts.status ?? "Upcoming",
     zoom_meeting_id: existing ? meetingId : null,
@@ -121,7 +131,7 @@ async function scenario(action: string, opts: Options = {}) {
           return reply(true);
         case "POST /rest/v1/rpc/zoom_retire_verified_meeting":
           return reply(!opts.retirementFailure);
-        case "POST /rest/v1/rpc/zoom_import_verified_attendance":
+        case "POST /rest/v1/rpc/zoom_import_actual_attendance":
           return opts.importFailure
             ? reply({ message: "Mock import failure", code: "P0001" }, 400)
             : reply(body.p_rows.length);
@@ -136,7 +146,25 @@ async function scenario(action: string, opts: Options = {}) {
         scope: "meeting:write:admin",
       });
     } else if (url.hostname === "api.zoom.us") {
-      if (key === `GET /v2/report/meetings/${meetingId}/participants`) {
+      if (key === `GET /v2/past_meetings/${meetingId}/instances`) {
+        return reply(
+          opts.meetingInstances ?? {
+            meetings: [{
+              uuid: meetingUuid,
+              start_time: meetingCompletionReport.start_time,
+            }],
+          },
+        );
+      }
+
+      if (key === `GET /v2/report/meetings/${meetingUuid}`) {
+        return reply(
+          opts.meetingReport ?? meetingCompletionReport,
+          opts.meetingReportStatus ?? 200,
+        );
+      }
+
+      if (key === `GET /v2/report/meetings/${meetingUuid}/participants`) {
         pageTokens.push(url.searchParams.get("next_page_token"));
         const page = opts.reportPages?.[pageIndex++];
         if (page) return reply(page.data, page.status ?? 200);
@@ -439,49 +467,199 @@ for (const c of cases) {
   });
 }
 
-
 // Attendance-specific integration tests. All network calls use the existing mock.
-const report = `GET /v2/report/meetings/${meetingId}/participants`;
-const importRpc = "POST /rest/v1/rpc/zoom_import_verified_attendance";
+const instancesReport = `GET /v2/past_meetings/${meetingId}/instances`;
+
+const completionReport = `GET /v2/report/meetings/${meetingUuid}`;
+
+const report = `GET /v2/report/meetings/${meetingUuid}/participants`;
+
+const importRpc = "POST /rest/v1/rpc/zoom_import_actual_attendance";
+
+const previousImportRpc = "POST /rest/v1/rpc/zoom_import_verified_attendance";
 const oldImportRpc = "POST /rest/v1/rpc/admin_import_zoom_attendance";
 const ended: Options = { existing: true, status: "Completed" };
 const participant = {
-  user_email: " Member.A@example.com ", name: "Participant",
-  join_time: "2020-01-01T08:00:00Z", leave_time: "2020-01-01T09:00:00Z",
+  user_email: " Member.A@example.com ",
+  name: "Participant",
+  join_time: "2020-01-01T08:00:00Z",
+  leave_time: "2020-01-01T09:00:00Z",
   duration: 2880,
   status: "in_meeting",
 };
-const page = (participants: unknown[], next_page_token = "") =>
-  ({ data: { participants, next_page_token } });
+const page = (participants: unknown[], next_page_token = "") => ({
+  data: { participants, next_page_token },
+});
 
 const attendanceCases: {
-  id: string; name: string; opts: Options; status: number; result: string;
-  pages: number; imports: number; tokens?: (string | null)[]; seconds?: number[];
+  id: string;
+  name: string;
+  opts: Options;
+  status: number;
+  result: string;
+  pages: number;
+  imports: number;
+  tokens?: (string | null)[];
+  seconds?: number[];
 }[] = [
-  { id: "01", name: "non-admin denied", opts: { ...ended, member: true }, status: 403, result: "forbidden", pages: 0, imports: 0 },
-  { id: "02", name: "future session denied", opts: { ...ended, status: "Upcoming", futureEnd: true }, status: 409, result: "session_not_ready_for_attendance", pages: 0, imports: 0 },
-  { id: "03", name: "cancelled session denied", opts: { ...ended, status: "Cancelled" }, status: 409, result: "session_not_ready_for_attendance", pages: 0, imports: 0 },
-  { id: "04", name: "meeting under review denied", opts: { ...ended, lifecycle: "REVIEW_REQUIRED" }, status: 409, result: "meeting_lifecycle_review_required", pages: 0, imports: 0 },
-  { id: "05", name: "missing meeting", opts: { status: "Completed" }, status: 200, result: "no_meeting", pages: 0, imports: 0 },
-  { id: "06", name: "unavailable report", opts: { ...ended, reportPages: [{ data: { message: "Report missing" }, status: 404 }] }, status: 200, result: "no_report", pages: 1, imports: 0 },
-  { id: "07", name: "secure import", opts: { ...ended, reportPages: [page([participant])] }, status: 200, result: "imported", pages: 1, imports: 1, seconds: [2880] },
-  { id: "08", name: "pagination and encoded token", opts: { ...ended, reportPages: [page([participant], "next+&=/ token"), page([participant, { ...participant, user_email: "other@example.com", duration: 600 }])] }, status: 200, result: "imported", pages: 2, imports: 1, tokens: [null, "next+&=/ token"], seconds: [2880, 600] },
-  { id: "09", name: "repeated token rejected", opts: { ...ended, reportPages: [page([participant], "loop"), page([participant], "loop")] }, status: 502, result: "attendance_report_pagination_loop", pages: 2, imports: 0 },
-  { id: "10", name: "malformed participant rejected", opts: { ...ended, reportPages: [page([participant, { ...participant, duration: -1 }])] }, status: 502, result: "invalid_attendance_report", pages: 1, imports: 0 },
-  { id: "11", name: "import failure requires review", opts: { ...ended, reportPages: [page([participant])], importFailure: true }, status: 409, result: "attendance_import_review_required", pages: 1, imports: 1 },
-  { id: "12", name: "exact seconds and missing emails preserved", opts: { ...ended, reportPages: [page([{ ...participant, duration: 2879 }, { ...participant, user_email: "", duration: 120 }])] }, status: 200, result: "imported", pages: 1, imports: 1, seconds: [2879, 120] },
+  {
+    id: "01",
+    name: "non-admin denied",
+    opts: { ...ended, member: true },
+    status: 403,
+    result: "forbidden",
+    pages: 0,
+    imports: 0,
+  },
+  {
+    id: "02",
+    name: "future session denied",
+    opts: { ...ended, status: "Upcoming", futureEnd: true },
+    status: 409,
+    result: "session_not_ready_for_attendance",
+    pages: 0,
+    imports: 0,
+  },
+  {
+    id: "03",
+    name: "cancelled session denied",
+    opts: { ...ended, status: "Cancelled" },
+    status: 409,
+    result: "session_not_ready_for_attendance",
+    pages: 0,
+    imports: 0,
+  },
+  {
+    id: "04",
+    name: "meeting under review denied",
+    opts: { ...ended, lifecycle: "REVIEW_REQUIRED" },
+    status: 409,
+    result: "meeting_lifecycle_review_required",
+    pages: 0,
+    imports: 0,
+  },
+  {
+    id: "05",
+    name: "missing meeting",
+    opts: { status: "Completed" },
+    status: 200,
+    result: "no_meeting",
+    pages: 0,
+    imports: 0,
+  },
+  {
+    id: "06",
+    name: "unavailable report",
+    opts: {
+      ...ended,
+      reportPages: [{ data: { message: "Report missing" }, status: 404 }],
+    },
+    status: 200,
+    result: "no_report",
+    pages: 1,
+    imports: 0,
+  },
+  {
+    id: "07",
+    name: "secure import",
+    opts: { ...ended, reportPages: [page([participant])] },
+    status: 200,
+    result: "imported",
+    pages: 1,
+    imports: 1,
+    seconds: [2880],
+  },
+  {
+    id: "08",
+    name: "pagination and encoded token",
+    opts: {
+      ...ended,
+      reportPages: [
+        page([participant], "next+&=/ token"),
+        page([participant, {
+          ...participant,
+          user_email: "other@example.com",
+          duration: 600,
+        }]),
+      ],
+    },
+    status: 200,
+    result: "imported",
+    pages: 2,
+    imports: 1,
+    tokens: [null, "next+&=/ token"],
+    seconds: [2880, 600],
+  },
+  {
+    id: "09",
+    name: "repeated token rejected",
+    opts: {
+      ...ended,
+      reportPages: [page([participant], "loop"), page([participant], "loop")],
+    },
+    status: 502,
+    result: "attendance_report_pagination_loop",
+    pages: 2,
+    imports: 0,
+  },
+  {
+    id: "10",
+    name: "malformed participant rejected",
+    opts: {
+      ...ended,
+      reportPages: [page([participant, { ...participant, duration: -1 }])],
+    },
+    status: 502,
+    result: "invalid_attendance_report",
+    pages: 1,
+    imports: 0,
+  },
+  {
+    id: "11",
+    name: "import failure requires review",
+    opts: { ...ended, reportPages: [page([participant])], importFailure: true },
+    status: 409,
+    result: "attendance_import_review_required",
+    pages: 1,
+    imports: 1,
+  },
+  {
+    id: "12",
+    name: "exact seconds and missing emails preserved",
+    opts: {
+      ...ended,
+      reportPages: [
+        page([{ ...participant, duration: 2879 }, {
+          ...participant,
+          user_email: "",
+          duration: 120,
+        }]),
+      ],
+    },
+    status: 200,
+    result: "imported",
+    pages: 1,
+    imports: 1,
+    seconds: [2879, 120],
+  },
 ];
 for (const c of attendanceCases) {
   Deno.test(`EDGE-ATT-${c.id}: ${c.name}`, async () => {
     const r = await scenario("sync_attendance", c.opts);
     equal(r.status, c.status, "HTTP status");
     equal(r.body.error ?? r.body.status, c.result, "response result");
-    const reports = r.calls.filter(x => x.key === report);
-    const imports = r.calls.filter(x => x.key === importRpc);
+    const reports = r.calls.filter((x) => x.key === report);
+    const imports = r.calls.filter((x) => x.key === importRpc);
     equal(reports.length, c.pages, "report requests");
     equal(imports.length, c.imports, "import requests");
-    equal(r.calls.some(x => x.key === oldImportRpc), false, "legacy RPC");
-    if (c.pages === 0) equal(r.calls.some(x => x.key === oauth), false, "no OAuth before rejection");
+    equal(r.calls.some((x) => x.key === oldImportRpc), false, "legacy RPC");
+    if (c.pages === 0) {
+      equal(
+        r.calls.some((x) => x.key === oauth),
+        false,
+        "no OAuth before rejection",
+      );
+    }
     if (c.tokens) equal(r.pageTokens, c.tokens, "decoded pagination tokens");
     if (imports.length) {
       const rpc = imports[0];
@@ -489,10 +667,48 @@ for (const c of attendanceCases) {
       equal(rpc.body.p_admin_id, adminId);
       equal(rpc.body.p_session, sessionId);
       equal(rpc.body.p_expected_meeting_id, meetingId);
+
+      equal(rpc.body.p_meeting_evidence, {
+        zoom_meeting_id: meetingId,
+        zoom_meeting_uuid: meetingUuid,
+        actual_start: "2020-01-01T08:00:00.000Z",
+        actual_end: "2020-01-01T09:00:00.000Z",
+        actual_duration_seconds: 3600,
+      }, "actual meeting evidence");
+
+      const keys = r.calls.map((x) => x.key);
+
+      equal(
+        keys.indexOf(instancesReport) <
+          keys.indexOf(completionReport),
+        true,
+        "meeting instance retrieved before meeting details",
+      );
+
+      equal(
+        keys.indexOf(completionReport) <
+          keys.indexOf(report),
+        true,
+        "meeting evidence retrieved before participants",
+      );
+
+      equal(
+        keys.includes(previousImportRpc),
+        false,
+        "previous attendance import must not be used",
+      );
+
       equal(rpc.body.p_rows[0].email, "member.a@example.com");
-      equal(r.calls.indexOf(rpc) > r.calls.indexOf(reports[reports.length - 1]), true, "import after all pages");
+      equal(
+        r.calls.indexOf(rpc) > r.calls.indexOf(reports[reports.length - 1]),
+        true,
+        "import after all pages",
+      );
       if (c.seconds) {
-        equal(rpc.body.p_rows.map((x: { seconds: number }) => x.seconds), c.seconds);
+        equal(
+          rpc.body.p_rows.map((x: { seconds: number }) => x.seconds),
+          c.seconds,
+        );
         equal(r.body.imported, c.seconds.length);
       }
       if (c.id === "12") {
@@ -525,7 +741,7 @@ Deno.test("EDGE-WAIT-01: only admitted duration imported", async () => {
   equal(r.status, 200);
   equal(r.body.status, "imported");
 
-  const imports = r.calls.filter(x => x.key === importRpc);
+  const imports = r.calls.filter((x) => x.key === importRpc);
 
   equal(imports.length, 1);
   equal(imports[0].body.p_rows.length, 1);
@@ -543,7 +759,7 @@ Deno.test("EDGE-WAIT-02: waiting room only never imports", async () => {
   equal(r.status, 200);
   equal(r.body.status, "no_report");
   equal(r.body.imported, 0);
-  equal(r.calls.some(x => x.key === importRpc), false);
+  equal(r.calls.some((x) => x.key === importRpc), false);
 });
 
 Deno.test("EDGE-WAIT-03: missing status prevents import", async () => {
@@ -556,7 +772,7 @@ Deno.test("EDGE-WAIT-03: missing status prevents import", async () => {
 
   equal(r.status, 502);
   equal(r.body.error, "invalid_attendance_report");
-  equal(r.calls.some(x => x.key === importRpc), false);
+  equal(r.calls.some((x) => x.key === importRpc), false);
 });
 
 Deno.test("EDGE-WAIT-04: unknown status prevents partial import", async () => {
@@ -570,13 +786,142 @@ Deno.test("EDGE-WAIT-04: unknown status prevents partial import", async () => {
 
   equal(r.status, 502);
   equal(r.body.error, "invalid_attendance_report");
-  equal(r.calls.some(x => x.key === importRpc), false);
+  equal(r.calls.some((x) => x.key === importRpc), false);
 });
 
 Deno.test("unsupported action rejected before external requests", async () => {
   const r = await scenario("recover_meeting");
   equal(r.status, 400);
   equal(r.body.error, "Unknown action.");
-  equal(r.calls.some(x => x.key === oauth || x.key.startsWith("GET /v2/") || x.key.startsWith("POST /v2/")), false);
-  equal(r.calls.some(x => x.key.includes("/rpc/")), false);
+  equal(
+    r.calls.some((x) =>
+      x.key === oauth || x.key.startsWith("GET /v2/") ||
+      x.key.startsWith("POST /v2/")
+    ),
+    false,
+  );
+  equal(r.calls.some((x) => x.key.includes("/rpc/")), false);
+});
+
+Deno.test("ACTUAL-01: missing meeting instance prevents import", async () => {
+  const r = await scenario("sync_attendance", {
+    ...ended,
+    meetingInstances: { meetings: [] },
+  });
+
+  equal(r.status, 200);
+  equal(r.body.status, "no_report");
+  equal(r.calls.some((x) => x.key === report), false);
+  equal(r.calls.some((x) => x.key === importRpc), false);
+});
+
+Deno.test("ACTUAL-02: multiple meeting instances require review", async () => {
+  const r = await scenario("sync_attendance", {
+    ...ended,
+    meetingInstances: {
+      meetings: [
+        { uuid: meetingUuid },
+        { uuid: "another-instance" },
+      ],
+    },
+  });
+
+  equal(r.status, 409);
+  equal(r.body.error, "meeting_instance_review_required");
+  equal(r.calls.some((x) => x.key === report), false);
+  equal(r.calls.some((x) => x.key === importRpc), false);
+});
+
+Deno.test("ACTUAL-03: unavailable meeting details prevent import", async () => {
+  const r = await scenario("sync_attendance", {
+    ...ended,
+    meetingReportStatus: 404,
+  });
+
+  equal(r.status, 200);
+  equal(r.body.status, "no_report");
+  equal(r.calls.some((x) => x.key === report), false);
+  equal(r.calls.some((x) => x.key === importRpc), false);
+});
+
+Deno.test("ACTUAL-04: wrong meeting UUID prevents import", async () => {
+  const r = await scenario("sync_attendance", {
+    ...ended,
+    meetingReport: {
+      ...meetingCompletionReport,
+      uuid: "incorrect-uuid",
+    },
+  });
+
+  equal(r.status, 502);
+  equal(r.body.error, "invalid_meeting_completion_evidence");
+  equal(r.calls.some((x) => x.key === importRpc), false);
+});
+
+Deno.test("ACTUAL-05: missing end timestamp prevents import", async () => {
+  const r = await scenario("sync_attendance", {
+    ...ended,
+    meetingReport: {
+      ...meetingCompletionReport,
+      end_time: null,
+    },
+  });
+
+  equal(r.status, 502);
+  equal(r.body.error, "invalid_meeting_completion_evidence");
+  equal(r.calls.some((x) => x.key === importRpc), false);
+});
+
+Deno.test("ACTUAL-06: shorter actual meeting clips attendance", async () => {
+  const r = await scenario("sync_attendance", {
+    ...ended,
+    meetingReport: {
+      ...meetingCompletionReport,
+      end_time: "2020-01-01T08:45:00Z",
+      duration: 45,
+    },
+    reportPages: [page([{
+      ...participant,
+      duration: 3600,
+    }])],
+  });
+
+  equal(r.status, 200);
+  equal(r.body.status, "imported");
+
+  const imported = r.calls.find((x) => x.key === importRpc);
+
+  equal(
+    imported?.body.p_meeting_evidence.actual_duration_seconds,
+    2700,
+  );
+
+  equal(imported?.body.p_rows[0].seconds, 2700);
+});
+
+Deno.test("ACTUAL-07: extended meeting retains actual attendance", async () => {
+  const r = await scenario("sync_attendance", {
+    ...ended,
+    meetingReport: {
+      ...meetingCompletionReport,
+      end_time: "2020-01-01T09:30:00Z",
+      duration: 90,
+    },
+    reportPages: [page([{
+      ...participant,
+      duration: 3600,
+    }])],
+  });
+
+  equal(r.status, 200);
+  equal(r.body.status, "imported");
+
+  const imported = r.calls.find((x) => x.key === importRpc);
+
+  equal(
+    imported?.body.p_meeting_evidence.actual_duration_seconds,
+    5400,
+  );
+
+  equal(imported?.body.p_rows[0].seconds, 3600);
 });

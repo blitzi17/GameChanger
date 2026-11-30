@@ -1,134 +1,114 @@
-# GameChanger - Zoom Email Verification
+## Actual Zoom Meeting Duration-Based Attendance
 
-## Implementation Status
+### Overview
 
-- Feature branch: feature/zoom-email-verification
-- Base commit: 00c3422
-- Status: Implemented and locally validated
-- Production deployment: Pending team review and approval
+Attendance percentages are calculated using the actual Zoom meeting duration instead of the scheduled training session duration.
 
-## Objective
+The scheduled start time, scheduled end time, and duration remain unchanged for scheduling purposes.
 
-Improve Zoom participant identity verification, attendance
-accuracy, and certificate eligibility by matching registered
-email addresses instead of participant display names.
+### Attendance Computation
 
-## Implemented Changes
+Attendance percentage = (Verified participant attendance seconds / Actual Zoom meeting duration seconds) × 100
 
-- Zoom registration and matching-account authentication
-  for newly created verified meetings.
-- Individual Zoom joining links for eligible members.
-- Secure registration claim lifecycle to prevent duplicate
-  external registrations.
-- Preservation of the existing 15-minute early joining rule.
-- Email-based attendance matching without name fallback.
-- Unmatched participants retained for administrative review.
-- Waiting room duration excluded from attendance.
-- Reconnection and overlapping connection handling.
-- Exact attendance duration calculation using seconds.
-- Preservation of the existing 80% attendance requirement.
-- Automatic certificate eligibility based on trusted attendance.
-- Audited manual certificate overrides with justification.
-- Integration with existing payment eligibility safeguards.
+Certificate eligibility requires at least 80% attendance, verified participant identity, eligible registration, and compliance with existing payment and account requirements.
 
-## Member Workflow
+### Zoom API Integration
 
-1. Member registers for a training session.
-2. The system checks account and payment eligibility.
-3. An individual Zoom registration is created or reused.
-4. The joining link becomes available within the allowed
-   joining period.
-5. The member signs in to Zoom using the matching account.
-6. Attendance is retrieved after the session.
-7. Eligible verified attendance qualifies for certification.
+The system retrieves:
 
-## Administrator Workflow
+- Completed meeting instances using the numeric Zoom meeting ID.
+- Actual meeting start and end timestamps using the meeting UUID.
+- Participant attendance reports using the same meeting UUID.
+- All available participant report pages.
 
-1. Create a training session with a verified Zoom meeting.
-2. Conduct the scheduled session.
-3. Synchronize the Zoom participant report after the session.
-4. Review unmatched or unverified attendance.
-5. Generate certificates for eligible participants.
-6. Use an audited manual override when justified.
+Waiting-room participation is excluded. Reconnection records are consolidated, overlapping durations are not counted twice, and attendance is restricted to actual meeting boundaries.
 
-## Database Migrations
+### Database Implementation
 
-Apply the following migrations in chronological order,
-only after deployment approval:
+Migration:
 
-1. 20261128000100_zoom_verification_infrastructure.sql
-2. 20261128000200_zoom_verified_registration_and_join.sql
-3. 20261128000300_zoom_attendance_verification.sql
-4. 20261128000400_zoom_certificate_and_security.sql
+`supabase/migrations/20261130000100_zoom_actual_meeting_duration.sql`
 
-These migrations were successfully installed against an
-isolated restoration of the original GameChanger schema.
+New table:
 
-## Edge Functions
+`public.zoom_meeting_completion_evidence`
 
-- zoom: Meeting management and attendance synchronization.
-- member-zoom: Verified member registration and joining.
-- _shared/zoom-auth.ts: Shared Zoom OAuth handling.
+New database function:
 
-The existing deployed zoom-member-join function is outside
-the scope of this deployment and should remain unchanged.
+`public.zoom_import_actual_attendance`
 
-## Testing Results
+Updated database functions:
 
-- Final core automated tests: 106 passed, 0 failed.
-- Final numbered SQL regression tests: 52 passed, 0 failed.
-- Final SQL integration scripts: 14 executed successfully.
-- Consolidated database migrations: 4 of 4 installed.
-- Frontend JavaScript syntax check: Passed.
-- Historical issued certificate preservation: Passed.
-- Preliminary credential security review: Passed.
+- `evaluate_zoom_attendance_threshold`
+- `admin_sync_attendance`
+- `admin_generate_certificates`
 
-Actual Zoom testing confirmed matching-account joining
-restrictions and email-based attendance processing.
+The actual attendance importer is restricted to the service role. Previous attendance import functions are revoked from direct client access.
 
-Payment regression tests used simulated gateway evidence,
-not actual HitPay transactions.
+Meeting completion evidence and attendance records are imported atomically to prevent partial or inconsistent imports.
 
-## Security Considerations
+### Additional Zoom OAuth Scopes
 
-- Sensitive backend RPCs have restricted execution access.
-- Individual Zoom registrant records are not directly
-  accessible by ordinary members.
-- Unverified attendance does not automatically qualify
-  for certificates.
-- Registration and meeting creation failures can require
-  administrative review instead of unsafe automatic retries.
-- Actual credentials must remain in protected environment
-  variables and must never be committed to Git.
+- `report:read:meeting:admin`
+- `meeting:read:list_past_instances:admin`
 
-## Outstanding Review Items
+### Historical Record Protection
 
-1. Potential pre-existing account authorization weakness
-   involving editable role and account fields. This must
-   be investigated and resolved before production deployment.
+Existing attendance records, percentages, registrations, and certificates are preserved.
 
-2. Historical unissued certificates without trusted
-   attendance evidence require an agreed review policy.
+Historical attendance is not automatically recalculated.
 
-3. Production permissions must be checked against the
-   validated local permissions.
+Automatic certificate generation requires actual meeting completion evidence. Existing authorized manual certificate overrides remain available and require an administrator-provided reason with audit logging.
 
-4. Actual certificate PDF generation and distribution
-   require final end-to-end verification.
+### Automated Testing Results
 
-5. Production Zoom authentication settings and environment
-   configuration must be verified before deployment.
+- TypeScript tests: 133 passed, 0 failed.
+- SQL regression scenarios: 32 passed.
+- Lint validation: No remaining errors in checked files.
+- Local database backup restoration: Passed.
+- Historical record preservation: Passed.
+- Runtime database role authorization: Passed.
+- Manual certificate override and audit logging: Passed.
 
-## Deferred Functionality
+### Real Zoom End-to-End Validation
 
-The optional Recover Zoom Meeting workflow has been
-excluded from the current implementation scope.
+Test date: November 30, 2026
 
-Core meeting creation claims and review protections
-remain included to prevent unsafe duplicate operations.
+Test session: TEST ACTUAL DURATION RETEST
 
-## Deployment Restrictions
+Environment: Isolated GameChanger staging environment.
 
-Do not apply migrations or deploy Edge Functions to
-production without team approval, database backup,
-security review, and an agreed deployment and rollback plan.
+| Measurement | Verified result |
+|---|---|
+| Scheduled duration | 900 seconds |
+| Actual meeting start (PHT) | 12:45:56 PM |
+| Actual meeting end (PHT) | 12:52:34 PM |
+| Actual meeting duration | 398 seconds |
+| Verified member attendance | 387 seconds |
+| Previous scheduled-duration percentage | 43.00% |
+| Updated actual-duration percentage | 97.24% |
+| Identity verification | Successful |
+| Attendance status | ATTENDED |
+| Approved members | 1 |
+| Unmatched host | 1 |
+| Certificate records generated | 1 |
+
+The test confirms that a member who attends at least 80% of the actual meeting can qualify for a certificate even when the meeting ends before its scheduled duration.
+
+An initial unauthorized synchronization attempt succeeded after refreshing administrator authentication.
+
+### Deployment Configuration
+
+The Zoom Edge Function includes a function-specific `deno.json` and `deno.lock` to ensure dependency resolution during deployment.
+
+The latest database migration and updated Zoom Edge Function were successfully deployed to the isolated staging environment.
+
+### Known Limitations and Pending Decisions
+
+- Attendance synchronization still requires the scheduled session end time to pass.
+- Multiple completed instances of the same Zoom meeting require administrator review.
+- Restarted meetings require additional handling and policy approval.
+- Historical sessions without actual meeting evidence cannot automatically generate new certificates under the current implementation.
+- Attendance percentages are rounded for display, but certificate eligibility uses the exact duration threshold.
+- Certificate record generation has been validated. PDF generation and certificate delivery were not included in this test.
+- Production deployment requires group approval and coordination with other feature branches.

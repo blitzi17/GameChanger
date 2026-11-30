@@ -25,7 +25,12 @@ import {
 //  (SUPABASE_URL and SUPABASE_ANON_KEY are provided automatically.)
 // ════════════════════════════════════════════════════════════════════
 import { buildAttendanceRows } from "./attendance-report.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  buildMeetingCompletionEvidence,
+  encodeMeetingUuid,
+  selectMeetingInstance,
+} from "./meeting-completion.ts";
+import { createClient } from "@supabase/supabase-js";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -86,12 +91,33 @@ const NEEDS: Record<string, { label: string; add: string; any: string[] }> = {
       "meeting:read",
     ],
   },
+
   report: {
     label: "attendance report",
     add: "report:read:list_meeting_participants:admin",
-    any: ["report:read:list_meeting_participants:admin", "report:read:admin"],
+    any: [
+      "report:read:list_meeting_participants:admin",
+      "report:read:admin",
+    ],
+  },
+  meetingReport: {
+    label: "actual meeting details",
+    add: "report:read:meeting:admin",
+    any: [
+      "report:read:meeting:admin",
+      "report:read:admin",
+    ],
+  },
+  meetingInstances: {
+    label: "past meeting instances",
+    add: "meeting:read:list_past_instances:admin",
+    any: [
+      "meeting:read:list_past_instances:admin",
+      "meeting:read:admin",
+    ],
   },
 };
+
 let lastScopes = "";
 
 async function zoomToken(
@@ -244,7 +270,15 @@ export async function handleZoomRequest(
       return json({ error: "forbidden" }, 403);
     }
     const { action, session_id, force } = await req.json();
-    if (!["status", "upsert_meeting", "delete_meeting", "sync_attendance", "host_link"].includes(action)) {
+    if (
+      ![
+        "status",
+        "upsert_meeting",
+        "delete_meeting",
+        "sync_attendance",
+        "host_link",
+      ].includes(action)
+    ) {
       return json({ error: "Unknown action." }, 400);
     }
 
@@ -345,8 +379,10 @@ export async function handleZoomRequest(
         return json({ error: "meeting_identity_review_required" }, 409);
       }
       const end = typeof s.end === "string" ? Date.parse(s.end) : NaN;
-      if (!["Upcoming", "Live", "Completed"].includes(s.status) ||
-          !Number.isFinite(end) || end > Date.now()) {
+      if (
+        !["Upcoming", "Live", "Completed"].includes(s.status) ||
+        !Number.isFinite(end) || end > Date.now()
+      ) {
         return json({ error: "session_not_ready_for_attendance" }, 409);
       }
       if (verifiedMeeting && verifiedMeeting.lifecycle_status !== "ACTIVE") {
@@ -576,8 +612,76 @@ export async function handleZoomRequest(
     }
 
     // Pull all report pages before importing any attendance evidence.
+
     if (action === "sync_attendance") {
+      const meetingId = String(s.zoom_meeting_id);
+
+      let meetingEvidence;
+
+      try {
+        const instances = await zoom(
+          token,
+          "GET",
+          `/past_meetings/${encodeURIComponent(meetingId)}/instances`,
+          undefined,
+          fetcher,
+        );
+
+        const meetingUuid = selectMeetingInstance(instances);
+        const encodedUuid = encodeMeetingUuid(meetingUuid);
+
+        const meetingReport = await zoom(
+          token,
+          "GET",
+          `/report/meetings/${encodedUuid}`,
+          undefined,
+          fetcher,
+        );
+
+        meetingEvidence = buildMeetingCompletionEvidence(
+          meetingReport,
+          meetingId,
+          meetingUuid,
+        );
+      } catch (error) {
+        const failure = error as {
+          status?: number;
+          message?: string;
+        };
+
+        if (
+          failure.status === 404 ||
+          failure.message === "MEETING_INSTANCE_NOT_AVAILABLE"
+        ) {
+          return json({
+            status: "no_report",
+            imported: 0,
+          });
+        }
+
+        if (
+          failure.message === "MEETING_INSTANCE_REVIEW_REQUIRED"
+        ) {
+          return json({
+            error: "meeting_instance_review_required",
+          }, 409);
+        }
+
+        if (failure.status) {
+          throw error;
+        }
+
+        return json({
+          error: "invalid_meeting_completion_evidence",
+        }, 502);
+      }
+
+      const encodedMeetingUuid = encodeMeetingUuid(
+        meetingEvidence.zoom_meeting_uuid,
+      );
+
       const participants: unknown[] = [];
+
       const seenTokens = new Set<string>();
       let next = "";
       try {
@@ -586,14 +690,19 @@ export async function handleZoomRequest(
             return json({ error: "attendance_report_page_limit" }, 502);
           }
           const page = await zoom(
-            token, "GET",
-            `/report/meetings/${encodeURIComponent(String(s.zoom_meeting_id))}/participants?page_size=300${
+            token,
+            "GET",
+            `/report/meetings/${encodedMeetingUuid}/participants?page_size=300${
               next ? `&next_page_token=${encodeURIComponent(next)}` : ""
             }`,
-            undefined, fetcher,
+            undefined,
+            fetcher,
           );
-          if (!Array.isArray(page.participants) ||
-              (page.next_page_token != null && typeof page.next_page_token !== "string")) {
+          if (
+            !Array.isArray(page.participants) ||
+            (page.next_page_token != null &&
+              typeof page.next_page_token !== "string")
+          ) {
             return json({ error: "invalid_attendance_report" }, 502);
           }
           participants.push(...page.participants);
@@ -604,25 +713,36 @@ export async function handleZoomRequest(
           if (next) seenTokens.add(next);
         } while (next);
       } catch (e) {
-        if ((e as { status?: number }).status === 404 && seenTokens.size === 0) {
+        if (
+          (e as { status?: number }).status === 404 && seenTokens.size === 0
+        ) {
           return json({ status: "no_report", imported: 0 });
         }
         throw e;
       }
       let rows;
       try {
-        rows = buildAttendanceRows(participants);
+        rows = buildAttendanceRows(
+          participants,
+          meetingEvidence,
+        );
       } catch (_error) {
         return json({ error: "invalid_attendance_report" }, 502);
       }
       if (!rows.length) return json({ status: "no_report", imported: 0 });
-      const { data: n, error } = await adminDb.rpc("zoom_import_verified_attendance", {
-        p_admin_id: authenticatedUser.id,
-        p_session: session_id,
-        p_expected_meeting_id: String(s.zoom_meeting_id),
-        p_rows: rows,
-      });
-      if (error) return json({ error: "attendance_import_review_required" }, 409);
+      const { data: n, error } = await adminDb.rpc(
+        "zoom_import_actual_attendance",
+        {
+          p_admin_id: authenticatedUser.id,
+          p_session: session_id,
+          p_expected_meeting_id: meetingId,
+          p_meeting_evidence: meetingEvidence,
+          p_rows: rows,
+        },
+      );
+      if (error) {
+        return json({ error: "attendance_import_review_required" }, 409);
+      }
       if (typeof n !== "number" || n !== rows.length) {
         return json({ error: "attendance_import_review_required" }, 502);
       }

@@ -230,3 +230,83 @@ Deno.test("WAIT-07: never-admitted participant excluded", () => {
   equal(rows[0].email, "admitted@example.com");
   equal(rows[0].seconds, 480);
 });
+
+
+const actualBounds = {
+  actual_start: "2026-01-01T00:00:00Z",
+  actual_end: "2026-01-01T01:00:00Z",
+};
+
+Deno.test("BOUND-01: attendance within meeting preserved", () => {
+  const rows = buildAttendanceRows([
+    participant("a@example.com", "A", 0, 3600),
+  ], actualBounds);
+
+  equal(rows[0].seconds, 3600);
+});
+
+Deno.test("BOUND-02: time before meeting excluded", () => {
+  const rows = buildAttendanceRows([
+    participant("a@example.com", "A", -600, 1800),
+  ], actualBounds);
+
+  equal(rows[0].seconds, 1800);
+});
+
+Deno.test("BOUND-03: time after meeting excluded", () => {
+  const rows = buildAttendanceRows([
+    participant("a@example.com", "A", 1800, 4200),
+  ], actualBounds);
+
+  equal(rows[0].seconds, 1800);
+});
+
+Deno.test("BOUND-04: attendance outside meeting excluded", () => {
+  const rows = buildAttendanceRows([
+    participant("a@example.com", "A", 3700, 4200),
+  ], actualBounds);
+
+  equal(rows.length, 0);
+});
+
+Deno.test("BOUND-05: attendance spanning both boundaries", () => {
+  const rows = buildAttendanceRows([
+    participant("a@example.com", "A", -600, 4200),
+  ], actualBounds);
+
+  equal(rows[0].seconds, 3600);
+});
+
+Deno.test("BOUND-06: reconnects remain supported", () => {
+  const rows = buildAttendanceRows([
+    participant("a@example.com", "A", -300, 1200),
+    participant("a@example.com", "A", 1800, 3900),
+  ], actualBounds);
+
+  equal(rows[0].seconds, 3000);
+});
+
+Deno.test("BOUND-07: partial duration conservatively clipped", () => {
+  const rows = buildAttendanceRows([
+    participant("a@example.com", "A", -600, 1800, 1200),
+  ], actualBounds);
+
+  equal(rows[0].seconds, 600);
+});
+
+Deno.test("BOUND-08: invalid meeting boundaries rejected", () => {
+  let rejected = false;
+
+  try {
+    buildAttendanceRows([
+      participant("a@example.com", "A", 0, 600),
+    ], {
+      actual_start: "invalid",
+      actual_end: actualBounds.actual_end,
+    });
+  } catch {
+    rejected = true;
+  }
+
+  equal(rejected, true);
+});

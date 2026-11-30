@@ -1,3 +1,8 @@
+export type MeetingBounds = {
+  actual_start: string;
+  actual_end: string;
+};
+
 /** Normalize report rows without using display names as identity. */
 export type AttendanceReportRow = {
   email: string;
@@ -79,7 +84,26 @@ function summarize(email: string, segments: Segment[]): AttendanceReportRow {
 
 export function buildAttendanceRows(
   participants: readonly unknown[],
+  bounds?: MeetingBounds,
 ): AttendanceReportRow[] {
+  const meetingStart = bounds
+    ? Date.parse(bounds.actual_start)
+    : -Infinity;
+
+  const meetingEnd = bounds
+    ? Date.parse(bounds.actual_end)
+    : Infinity;
+
+  if (
+    bounds &&
+    (
+      !Number.isFinite(meetingStart) ||
+      !Number.isFinite(meetingEnd) ||
+      meetingEnd <= meetingStart
+    )
+  ) {
+    throw new Error("Invalid meeting boundaries");
+  }
   const byEmail = new Map<string, Segment[]>();
   const unmatched: AttendanceReportRow[] = [];
   for (const raw of participants) {
@@ -96,6 +120,32 @@ export function buildAttendanceRows(
     }
 
     const { email, segment: s } = segment(raw);
+    if (bounds) {
+  const clippedStart = Math.max(s.start, meetingStart);
+  const clippedEnd = Math.min(s.end, meetingEnd);
+
+  if (clippedEnd <= clippedStart) {
+    continue;
+  }
+
+  const outsideSeconds = Math.ceil(
+    (
+      (clippedStart - s.start) +
+      (s.end - clippedEnd)
+    ) / 1000,
+  );
+
+  s.seconds = Math.max(
+    0,
+    Math.min(
+      s.seconds - outsideSeconds,
+      Math.floor((clippedEnd - clippedStart) / 1000),
+    ),
+  );
+
+  s.start = clippedStart;
+  s.end = clippedEnd;
+}
     if (!email) {
       unmatched.push(summarize("", [s]));
       continue;
