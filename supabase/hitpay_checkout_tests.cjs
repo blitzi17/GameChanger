@@ -43,9 +43,11 @@ let failed = 0;
 // ============================================================
 
 for (const required of [
-    'checkoutEnabled: false',
-    'paymentStatusEnabled: false',
-    'approvedCheckoutHostnames: Object.freeze(["securecheckout.sandbox.hit-pay.com"])'
+    "environment: 'sandbox'",
+    'checkoutEnabled: true',
+    'paymentStatusEnabled: true',
+    '"securecheckout.sandbox.hit-pay.com"',
+    '"checkout.sandbox.hit-pay.com"'
 ]) {
 
     assert.ok(
@@ -469,33 +471,51 @@ function createEnvironment(options = {}) {
     });
 
 
-    // Enable checkout ONLY inside the isolated VM.
+    // Configure payment readiness inside the isolated VM only.
     // Never modify the actual application source files.
+
+    function replaceConfigOnce(input, pattern, replacement) {
+
+        const matches = input.match(
+            new RegExp(pattern.source, 'g')
+        ) || [];
+
+        assert.equal(
+            matches.length,
+            1,
+            'Expected exactly one configuration match'
+        );
+
+        return input.replace(pattern, replacement);
+
+    }
+
+    const checkoutEnabled =
+        options.enabled !== false &&
+        options.statusOnly !== true;
+
+    const paymentStatusEnabled =
+        options.enabled !== false;
 
     let simulatedAPI = API_SOURCE;
 
-    if (options.enabled !== false) {
+    simulatedAPI = replaceConfigOnce(
+        simulatedAPI,
+        /checkoutEnabled:\s*(?:true|false)/,
+        `checkoutEnabled: ${checkoutEnabled}`
+    );
 
-        simulatedAPI = simulatedAPI
+    simulatedAPI = replaceConfigOnce(
+        simulatedAPI,
+        /paymentStatusEnabled:\s*(?:true|false)/,
+        `paymentStatusEnabled: ${paymentStatusEnabled}`
+    );
 
-            .replace(
-                'checkoutEnabled: false',
-                options.statusOnly === true
-                    ? 'checkoutEnabled: false'
-                    : 'checkoutEnabled: true'
-            )
-
-            .replace(
-                'paymentStatusEnabled: false',
-                'paymentStatusEnabled: true'
-            )
-
-            .replace(
-                'approvedCheckoutHostnames: Object.freeze(["securecheckout.sandbox.hit-pay.com"])',
-                `approvedCheckoutHostnames: Object.freeze(['${HOST}'])`
-            );
-
-    }
+    simulatedAPI = replaceConfigOnce(
+        simulatedAPI,
+        /approvedCheckoutHostnames:\s*Object\.freeze\(\s*\[[\s\S]*?\]\s*\)/,
+        `approvedCheckoutHostnames: Object.freeze(['${HOST}'])`
+    );
 
 
     vm.runInContext(
