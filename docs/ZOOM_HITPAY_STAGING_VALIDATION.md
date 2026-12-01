@@ -178,3 +178,89 @@ Shared deployment remains subject to:
 
 No direct merge into main or shared database deployment
 was performed during personal staging validation.
+
+## Shared Database Baseline Migration Rehearsal
+
+### Baseline and scope
+
+A schema-only export of the shared application database was restored
+into an isolated local PostgreSQL database with local authentication
+dependencies. No actual member records or credentials were imported.
+
+The restored baseline contained 23 public application tables.
+All 12 initially inspected application function fingerprints matched
+the shared baseline.
+
+Representative synthetic records included:
+
+- Three application users.
+- Four training sessions.
+- Two free registrations and one paid registration.
+- One successful simulated HitPay payment.
+- One unresolved pending HitPay payment.
+- One historical attendance record.
+- One historical issued certificate.
+- Existing application and HitPay audit records.
+
+### Migration compatibility correction
+
+The initial rehearsal successfully applied migrations 01 through 07.
+
+Migration 08 rejected the attendance synchronization baseline because
+the installed function definition contained CRLF line endings.
+
+The normalized attendance function definition matched the previously
+validated LF definition exactly.
+
+The migration guard was corrected to remove carriage-return characters
+before calculating the fingerprint, consistent with the existing
+HitPay compatibility guard.
+
+The expected attendance fingerprint remains unchanged.
+No application function implementation was modified by this correction.
+
+Tested corrected migration SHA256:
+
+1D3AC8862489109C2EB4ED3936835BE5EE4CD5E45D9A663E817E81A7B89D4BB0
+
+### Final rehearsal results
+
+| Verification | Result |
+| --- | --- |
+| Corrected migration 08 | PASS |
+| Fresh complete migration sequence | 8/8 PASS |
+| Existing public table fingerprints | 23/23 preserved |
+| Final normalized function fingerprints | 13/13 matched |
+| Total public application tables | 28 |
+| Sensitive Zoom table security checks | 5/5 PASS |
+| Historical attendance and certificate | Preserved |
+| Paid and unresolved pending transactions | Preserved |
+| Original pre-migration checkpoint | Preserved |
+
+Both the corrected installation and a fresh installation from the
+preserved pre-migration checkpoint passed.
+
+Existing attendance values were compared excluding the two newly
+introduced Zoom columns, which were separately verified to retain
+the intended historical defaults.
+
+### Limitations and deployment conditions
+
+The rehearsal used synthetic records and does not establish full
+disaster recovery capability or guarantee preservation of all live data.
+
+Historical manual payments and populated Career Path records were
+not represented in the synthetic fixtures.
+
+Hosted Supabase authentication, storage, and Realtime infrastructure
+were not fully replicated.
+
+The previous shared backup must be refreshed and coordinated before
+deployment. The current shared schema and function baselines must
+be verified again before applying migrations.
+
+Final source review, migration history coordination, deployment order,
+and explicit group approval remain required.
+
+No shared database migrations, GitHub merge, or shared application
+deployment were performed during this rehearsal.

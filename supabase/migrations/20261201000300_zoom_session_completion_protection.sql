@@ -20,9 +20,9 @@ BEGIN
         RAISE EXCEPTION 'Unexpected session status baseline.';
     END IF;
 
-    IF md5(pg_get_functiondef(
+    IF md5(replace(pg_get_functiondef(
         'public.admin_sync_attendance(uuid)'::regprocedure
-    )) IS DISTINCT FROM
+    ), chr(13), '')) IS DISTINCT FROM
         '8c1392eee7cd858ba79e0f08006df7be'
     THEN
         RAISE EXCEPTION 'Unexpected attendance sync baseline.';
