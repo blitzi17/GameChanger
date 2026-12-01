@@ -290,6 +290,91 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // HITPAY_FINAL_CHECKOUT_ELIGIBILITY_V1
+
+    async function verifyFinalCheckoutEligibility(
+      expectedTransactionId: string,
+      expectedOrderReference: string,
+      expectedGatewayRequestId: string,
+      expectedCheckoutUrl: string,
+      expectedAmount: number,
+      expectedCurrency: string,
+    ): Promise<boolean> {
+      try {
+        const { data: allowedNow, error: allowedError } =
+          await admin.rpc("hitpay_is_sandbox_allowed", {
+            p_user_id: user!.id,
+            p_session_id: session_id,
+          });
+
+        if (allowedError || allowedNow !== true) {
+          return false;
+        }
+
+        const { data: currentEligibility, error: currentEligibilityError } =
+          await supabase.rpc("hitpay_check_eligibility", {
+            p_session_id: session_id,
+          });
+
+        if (
+          currentEligibilityError ||
+          currentEligibility?.eligible !== true
+        ) {
+          return false;
+        }
+
+        const { data: current, error: currentError } = await admin
+          .from("payment_transactions")
+          .select(`
+            transaction_status,
+            checkout_state,
+            reconciliation_required,
+            gateway_verified_at,
+            hitpay_reference_id,
+            gateway_request_id,
+            gateway_checkout_url,
+            amount,
+            currency,
+            order_reference_id
+          `)
+          .eq("transaction_id", expectedTransactionId)
+          .eq("user_id", user!.id)
+          .eq("session_id", session_id)
+          .eq("payment_provider", "HITPAY")
+          .eq("is_sandbox", true)
+          .single();
+
+        if (
+          currentError ||
+          !current ||
+          current.transaction_status !== "PENDING_PAYMENT" ||
+          current.checkout_state !== "CREATED" ||
+          current.reconciliation_required !== false ||
+          current.gateway_verified_at !== null ||
+          current.hitpay_reference_id !== null ||
+          current.gateway_request_id !== expectedGatewayRequestId ||
+          current.gateway_checkout_url !== expectedCheckoutUrl ||
+          Number(current.amount) !== expectedAmount ||
+          current.currency !== expectedCurrency ||
+          current.order_reference_id !== expectedOrderReference
+        ) {
+          return false;
+        }
+
+        // Recheck eligibility after transaction verification.
+        const { data: finalEligibility, error: finalError } =
+          await supabase.rpc("hitpay_check_eligibility", {
+            p_session_id: session_id,
+          });
+
+        return !finalError &&
+          finalEligibility?.eligible === true;
+
+      } catch {
+        return false;
+      }
+    }
+
     // 6. Prepare the requested payment operation.
 
     let transactionId: string;
@@ -555,6 +640,23 @@ Deno.serve(async (req: Request) => {
           );
         }
 
+        // Revalidate eligibility after the gateway response.
+
+        const resumeEligible = await verifyFinalCheckoutEligibility(
+          transaction.transaction_id,
+          transaction.order_reference_id,
+          transaction.gateway_request_id,
+          transaction.gateway_checkout_url,
+          amount,
+          transaction.currency,
+        );
+
+        if (!resumeEligible) {
+          return pendingResponse(
+            "Checkout is no longer available. Check your payment status."
+          );
+        }
+
         // Return the original single-use checkout.
         return jsonResponse({
           success: true,
@@ -676,6 +778,30 @@ Deno.serve(async (req: Request) => {
       if (saveError || saved !== true) {
         throw new Error(
           "Unable to save checkout details.",
+        );
+      }
+
+      // Checkout details have already been saved.
+      // Preserve them if eligibility changes before URL delivery.
+
+      const checkoutEligible = await verifyFinalCheckoutEligibility(
+        transaction.transaction_id,
+        transaction.order_reference_id,
+        checkout.gatewayRequestId,
+        checkout.checkoutUrl,
+        amount,
+        transaction.currency,
+      );
+
+      if (!checkoutEligible) {
+        return jsonResponse(
+          {
+            success: false,
+            order_reference: transaction.order_reference_id,
+            error:
+              "Checkout is no longer available. Check your payment status before continuing.",
+          },
+          409,
         );
       }
 

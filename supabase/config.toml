@@ -12,3 +12,6 @@ entrypoint = "./functions/hitpay-webhook/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/payment-status/index.ts"
+
+[functions.member-zoom]
+verify_jwt = true

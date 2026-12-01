@@ -50,3 +50,12 @@ supabase/hitpay_combined_*.sql
 supabase/.temp/
 
 /dist/
+
+# Local Zoom development artifacts
+/zoom-diagnostic-v1-backup/
+/zoom-v8-review/
+/supabase/zoom_participant_diagnostic.ts
+/zoom-diagnostic-v5-review/
+/zoom-v10-review/
+/upabase.tempproject-ref
+/.vscode/settings.json
