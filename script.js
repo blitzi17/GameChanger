@@ -893,13 +893,85 @@ async function saveNewPassword() {
 // ════════════════════════════════════════════════
 // REGISTRATION
 // ════════════════════════════════════════════════
+// REGISTRATION_CONSENT_V1
+
+let registrationInProgress = false;
+
+const registrationPolicies = {
+  terms: {
+    title: 'Terms and Conditions',
+    content: 'By registering for GameChanger, you agree to provide accurate information, use the platform responsibly, respect other members, and follow the guidelines for training sessions, attendance, payments, and certificate issuance.'
+  },
+
+  privacy: {
+    title: 'Data Privacy Policy',
+    content: 'GameChanger collects personal and professional information for account management, training registration, attendance tracking, payment records, and certificate issuance. This information is intended for authorized platform operations. Members may contact the platform administrator regarding their personal information and privacy concerns.'
+  }
+};
+
+function hasRegistrationConsent() {
+  return (
+    document.getElementById('r-terms')?.checked === true &&
+    document.getElementById('r-privacy')?.checked === true
+  );
+}
+
+function updateRegistrationConsent() {
+  const accepted = hasRegistrationConsent();
+
+  document.getElementById('register-btn').disabled =
+    registrationInProgress || !accepted;
+
+  document.getElementById('r-terms').disabled =
+    registrationInProgress;
+
+  document.getElementById('r-privacy').disabled =
+    registrationInProgress;
+
+  document.getElementById('r-consent-hint').textContent =
+    accepted
+      ? 'Both policies accepted.'
+      : 'Please accept both policies to continue.';
+}
+
+function resetRegistrationConsent() {
+  document.getElementById('r-terms').checked = false;
+  document.getElementById('r-privacy').checked = false;
+  updateRegistrationConsent();
+}
+
+function openRegistrationPolicy(type) {
+  const policy = registrationPolicies[type];
+
+  if (!policy) return;
+
+  document.getElementById('r-policy-title').textContent =
+    policy.title;
+
+  document.getElementById('r-policy-content').textContent =
+    policy.content;
+
+  const dialog = document.getElementById('r-policy-dialog');
+
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeRegistrationPolicy() {
+  const dialog = document.getElementById('r-policy-dialog');
+
+  if (dialog.open) dialog.close();
+}
+
 function showRegisterPage() {
+  if (!registrationInProgress) resetRegistrationConsent();
   document.getElementById('login-page').style.display = 'none';
   document.getElementById('register-page').style.display = 'flex';
   document.getElementById('register-err').style.display = 'none';
   window.scrollTo(0, 0);
 }
 function showLoginPage() {
+  closeRegistrationPolicy();
+  resetRegistrationConsent();
   document.getElementById('register-page').style.display = 'none';
   document.getElementById('login-page').style.display = 'flex';
   window.scrollTo(0, 0);
@@ -910,6 +982,16 @@ function showRegisterErr(msg) {
 }
 
 async function handleRegister() {
+  if (registrationInProgress) return;
+
+  if (!hasRegistrationConsent()) {
+    showRegisterErr(
+      'Please accept both the Terms and Conditions and Data Privacy Policy.'
+    );
+    updateRegistrationConsent();
+    return;
+  }
+
   const fullName    = document.getElementById('r-fullname').value.trim();
   const email       = document.getElementById('r-email').value.trim().toLowerCase();
   const pass        = document.getElementById('r-pass').value;
@@ -930,11 +1012,18 @@ async function handleRegister() {
 
   const btn = document.getElementById('register-btn');
   const origText = btn.textContent;
-  btn.textContent = 'Checking email...'; btn.disabled = true;
+  registrationInProgress = true;
+  btn.textContent = 'Checking email...';
+  updateRegistrationConsent();
 
   try {
     const check = await validateEmail(email, { checkDuplicate: true });
     if (!check.ok) { showRegisterErr(check.msg); return; }
+
+    if (!hasRegistrationConsent()) {
+      showRegisterErr('Both policies must be accepted.');
+      return;
+    }
 
     btn.textContent = 'Creating account...';
 
@@ -976,7 +1065,9 @@ async function handleRegister() {
   } catch (e) {
     showRegisterErr(friendlyAuthError(e));
   } finally {
-    btn.textContent = origText; btn.disabled = false;
+    registrationInProgress = false;
+    btn.textContent = origText;
+    updateRegistrationConsent();
   }
 }
 
@@ -1078,7 +1169,7 @@ function mShowPage(p) {
   document.getElementById('mp-'+p).classList.add('active');
   const n=document.getElementById('mn-'+p); if(n) n.classList.add('active');
   if (p === 'career') renderSkillTree();
-  const t={home:'Dashboard',attendance:'Session and Attendance',career:'Career Path',payments:'Payment',certificates:'Certificate',profile:'My Profile'};
+  const t={home:'Analytical Dashboard',attendance:'Session',career:'Career Path',payments:'Payment Records',certificates:'E-Certificate',profile:'My Profile'};
   document.getElementById('m-page-title').textContent = t[p]||p;
   window.scrollTo(0,0);
 }
@@ -1094,7 +1185,7 @@ function aShowPage(p) {
   document.getElementById('ap-'+p).classList.add('active');
   const n=document.getElementById('an-'+p); if(n) n.classList.add('active');
   closeActMenu();
-  const t={home:'Analytic Dashboard',members:'Data Management',sessions:'Session and Attendance',attendance:'Certificate',payments:'Payment',profile:'My Profile'};
+  const t={home:'Analytic Dashboard',members:'Registered Member',sessions:'Session',attendance:'E-Certificate',payments:'Payment Records',profile:'My Profile'};
   document.getElementById('a-page-title').textContent = t[p]||p;
   window.scrollTo(0,0);
 }
@@ -4408,9 +4499,9 @@ const NAV_PEEK = {
   // ── member
   'mn-profile': () => { const me = md().me || {}; return { icon: '👤', title: 'My Profile', body: peekRows([['Name', me.full_name || loggedInUser?.name || '—'], ['Member ID', loggedInUser?.id || '—'], ['Level', me.mastery_level || '—'], ['Province', me.province || '—']]) }; },
   'mn-home': () => { const st = md().stats || {}, n = memberNextSession(); const has = Number(st.attended || 0) + Number(st.missed || 0) > 0;
-    return { icon: '🏠', title: 'Dashboard', body: peekRows([['Attendance', has ? st.rate + '%' : '—', has && st.rate >= 80 ? 'ok' : ''], ['Certificates', fmtInt(st.certificates)], ['Province rank', st.province_rank?.rank ? '#' + st.province_rank.rank : '—']]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)}</div>` : '') }; },
+    return { icon: '🏠', title: 'Analytical Dashboard', body: peekRows([['Attendance', has ? st.rate + '%' : '—', has && st.rate >= 80 ? 'ok' : ''], ['Certificates', fmtInt(st.certificates)], ['Province rank', st.province_rank?.rank ? '#' + st.province_rank.rank : '—']]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)}</div>` : '') }; },
   'mn-attendance': () => { const d = md(), st = d.stats || {}, n = memberNextSession(), nodes = d.skill_tree || [];
-    return { icon: '📅', title: 'Session and Attendance', body: peekRows([['Upcoming sessions', fmtInt((d.upcoming || []).length)], ['Registered', fmtInt((d.upcoming || []).filter(s => s.is_registered).length)], ['Attended / missed', `${fmtInt(st.attended)} / ${fmtInt(st.missed)}`]]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)} ${fmtTime(n.start)}</div>` : '<div class="pk-note">No upcoming sessions yet.</div>') }; },
+    return { icon: '📅', title: 'Session', body: peekRows([['Upcoming sessions', fmtInt((d.upcoming || []).length)], ['Registered', fmtInt((d.upcoming || []).filter(s => s.is_registered).length)], ['Attended / missed', `${fmtInt(st.attended)} / ${fmtInt(st.missed)}`]]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)} ${fmtTime(n.start)}</div>` : '<div class="pk-note">No upcoming sessions yet.</div>') }; },
   'mn-career': () => { const d = md(), nodes = d.skill_tree || [], act = nodes.filter(x => x.status === 'IN_PROGRESS');
     return { icon: '🗺', title: 'Career Path', body: nodes.length ? peekRows([['Mastery level', d.me?.mastery_level || '—'], ['Completed', `${nodes.filter(x => x.status === 'COMPLETED').length} of ${nodes.length}`, 'ok'], ['In progress', fmtInt(act.length)], ['Locked', fmtInt(nodes.filter(x => x.status === 'LOCKED').length)]]) + (act[0] ? `<div class="pk-note">Working on: ${esc(act[0].title)} · ${Math.round(act[0].progress)}%</div>` : '') : '<div class="pk-note">Your career path will appear here once it is set up.</div>' }; },
   'mn-payments': () => {
@@ -4427,7 +4518,7 @@ const NAV_PEEK = {
 
     return {
       icon: '💳',
-      title: 'Payment',
+      title: 'Payment Records',
       body: peekRows([
         [
           'Awaiting payment',
@@ -4448,19 +4539,19 @@ const NAV_PEEK = {
     };
   },
   'mn-certificates': () => { const c = md().certificates || [];
-    return { icon: '🏆', title: 'Certificate', body: peekRows([['Earned', fmtInt(c.length)], ['Being prepared', fmtInt(c.filter(x => x.status !== 'ISSUED').length)]]) + (c[0] ? `<div class="pk-note">Latest: ${esc(c[0].title)} · ${fmtDateShort(c[0].issued_at)}</div>` : '<div class="pk-note">Attend ≥80% of a session to earn one.</div>') }; },
+    return { icon: '🏆', title: 'E-Certificate', body: peekRows([['Earned', fmtInt(c.length)], ['Being prepared', fmtInt(c.filter(x => x.status !== 'ISSUED').length)]]) + (c[0] ? `<div class="pk-note">Latest: ${esc(c[0].title)} · ${fmtDateShort(c[0].issued_at)}</div>` : '<div class="pk-note">Attend ≥80% of a session to earn one.</div>') }; },
   // ── admin / super admin
   'an-profile': () => { const me = adminMe || {}; return { icon: '👤', title: 'My Profile', body: peekRows([['Name', me.full_name || loggedInUser?.name || '—'], ['Admin ID', me.member_id || loggedInUser?.id || '—'], ['Role', me.is_super ? 'Super Admin' : 'Admin'], ['Email', me.email || '—']]) }; },
   'an-members': () => { const all = membersSource(), cur = all.filter(m => !m.archived);
-    return { icon: '👥', title: 'Data Management', body: peekRows([['Members', fmtInt(cur.filter(m => m.role === 'member').length)], isSuperAdmin() ? ['Admins', fmtInt(cur.filter(m => m.role !== 'member').length)] : null, ['New this month', fmtInt(ad().overview?.new_members_month)], ['Unconfirmed email', fmtInt(cur.filter(m => !m.email_confirmed).length), cur.some(m => !m.email_confirmed) ? 'warn' : ''], ['Archived', fmtInt(all.filter(m => m.archived).length)]]) }; },
+    return { icon: '👥', title: 'Registered Member', body: peekRows([['Members', fmtInt(cur.filter(m => m.role === 'member').length)], isSuperAdmin() ? ['Admins', fmtInt(cur.filter(m => m.role !== 'member').length)] : null, ['New this month', fmtInt(ad().overview?.new_members_month)], ['Unconfirmed email', fmtInt(cur.filter(m => !m.email_confirmed).length), cur.some(m => !m.email_confirmed) ? 'warn' : ''], ['Archived', fmtInt(all.filter(m => m.archived).length)]]) }; },
   'an-home': () => { const o = ad().overview || {};
     return { icon: '📊', title: 'Analytic Dashboard', body: peekRows([['Avg. attendance', fmtPct(o.attendance_rate)], ['Sessions this year', fmtInt(o.sessions_year)], ['Certificates issued', fmtInt(o.certs_total)], ['Payments collected', fmtMoney(o.revenue_total)]]) }; },
   'an-sessions': () => { const all = ad().sessions || [], up = all.filter(isUpcomingSession).sort((a, b) => new Date(a.start) - new Date(b.start)), o = ad().overview || {};
-    return { icon: '📅', title: 'Session and Attendance', body: peekRows([['Upcoming', fmtInt(up.length)], ['Drafts', fmtInt(all.filter(s => s.status === 'Draft').length)], ['Awaiting attendance sync', fmtInt(o.awaiting_sync), Number(o.awaiting_sync) ? 'warn' : 'ok']]) + (up[0] ? `<div class="pk-note">Next: ${esc(up[0].title)} · ${fmtDateShort(up[0].start)} · ${fmtInt(up[0].registered)} registered</div>` : '') }; },
+    return { icon: '📅', title: 'Session', body: peekRows([['Upcoming', fmtInt(up.length)], ['Drafts', fmtInt(all.filter(s => s.status === 'Draft').length)], ['Awaiting attendance sync', fmtInt(o.awaiting_sync), Number(o.awaiting_sync) ? 'warn' : 'ok']]) + (up[0] ? `<div class="pk-note">Next: ${esc(up[0].title)} · ${fmtDateShort(up[0].start)} · ${fmtInt(up[0].registered)} registered</div>` : '') }; },
   'an-payments': () => { const o = ad().overview || {};
-    return { icon: '💳', title: 'Payment', body: peekRows([['Collected', fmtMoney(o.revenue_total)], ['Pending', `${fmtInt(o.pending_payments)} · ${fmtMoney(o.pending_amount)}`, Number(o.pending_payments) ? 'warn' : ''], ['Transactions', fmtInt(o.transactions)]]) }; },
+    return { icon: '💳', title: 'Payment Records', body: peekRows([['Collected', fmtMoney(o.revenue_total)], ['Pending', `${fmtInt(o.pending_payments)} · ${fmtMoney(o.pending_amount)}`, Number(o.pending_payments) ? 'warn' : ''], ['Transactions', fmtInt(o.transactions)]]) }; },
   'an-attendance': () => { const cs = ad().cert_status || {}, ready = (ad().registrations || []).filter(r => r.attendance_status === 'ATTENDED' && !r.certificate_id).length;
-    return { icon: '🏆', title: 'Certificate', body: peekRows([['Issued', fmtInt(cs.issued)], ['Pending', fmtInt(cs.pending)], ['Ready to generate', fmtInt(ready), ready ? 'warn' : ''], ['Below 80% / failed', fmtInt(Number(cs.below || 0) + Number(cs.failed || 0))]]) }; }
+    return { icon: '🏆', title: 'E-Certificate', body: peekRows([['Issued', fmtInt(cs.issued)], ['Pending', fmtInt(cs.pending)], ['Ready to generate', fmtInt(ready), ready ? 'warn' : ''], ['Below 80% / failed', fmtInt(Number(cs.below || 0) + Number(cs.failed || 0))]]) }; }
 };
 let peekTimer = null;
 function showNavPeek(item) {
@@ -5328,7 +5419,7 @@ function adminBotReply(ml) {
   if (/sync|pending csv|awaiting/.test(ml)) {
     const list = (d.sessions || []).filter(s => isPastSession(s) && s.status !== 'Cancelled' && Number(s.registered) && !Number(s.log_count));
     if (!list.length) return 'All finished sessions have their attendance synced. ✅';
-    return `**${list.length} session(s)** awaiting attendance sync:\n` + list.slice(0, 5).map(s => `• ${s.title} (${fmtDateShort(s.start)})`).join('\n') + '\n\nGo to Session and Attendance → Attendance Sync.';
+    return `**${list.length} session(s)** awaiting attendance sync:\n` + list.slice(0, 5).map(s => `• ${s.title} (${fmtDateShort(s.start)})`).join('\n') + '\n\nGo to Session → Attendance Sync.';
   }
   if (/payment|revenue/.test(ml)) {
     return `Payment summary:\n💚 Collected: **${fmtMoney(o.revenue_total)}** (${fmtMoney(o.revenue_month)} this month)\n⏳ Pending: **${fmtMoney(o.pending_amount)}** (${fmtInt(o.pending_payments)} payment(s))\nTotal transactions: ${fmtInt(o.transactions)}`;
