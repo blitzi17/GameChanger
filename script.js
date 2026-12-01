@@ -893,13 +893,85 @@ async function saveNewPassword() {
 // ════════════════════════════════════════════════
 // REGISTRATION
 // ════════════════════════════════════════════════
+// REGISTRATION_CONSENT_V1
+
+let registrationInProgress = false;
+
+const registrationPolicies = {
+  terms: {
+    title: 'Terms and Conditions',
+    content: 'By registering for GameChanger, you agree to provide accurate information, use the platform responsibly, respect other members, and follow the guidelines for training sessions, attendance, payments, and certificate issuance.'
+  },
+
+  privacy: {
+    title: 'Data Privacy Policy',
+    content: 'GameChanger collects personal and professional information for account management, training registration, attendance tracking, payment records, and certificate issuance. This information is intended for authorized platform operations. Members may contact the platform administrator regarding their personal information and privacy concerns.'
+  }
+};
+
+function hasRegistrationConsent() {
+  return (
+    document.getElementById('r-terms')?.checked === true &&
+    document.getElementById('r-privacy')?.checked === true
+  );
+}
+
+function updateRegistrationConsent() {
+  const accepted = hasRegistrationConsent();
+
+  document.getElementById('register-btn').disabled =
+    registrationInProgress || !accepted;
+
+  document.getElementById('r-terms').disabled =
+    registrationInProgress;
+
+  document.getElementById('r-privacy').disabled =
+    registrationInProgress;
+
+  document.getElementById('r-consent-hint').textContent =
+    accepted
+      ? 'Both policies accepted.'
+      : 'Please accept both policies to continue.';
+}
+
+function resetRegistrationConsent() {
+  document.getElementById('r-terms').checked = false;
+  document.getElementById('r-privacy').checked = false;
+  updateRegistrationConsent();
+}
+
+function openRegistrationPolicy(type) {
+  const policy = registrationPolicies[type];
+
+  if (!policy) return;
+
+  document.getElementById('r-policy-title').textContent =
+    policy.title;
+
+  document.getElementById('r-policy-content').textContent =
+    policy.content;
+
+  const dialog = document.getElementById('r-policy-dialog');
+
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeRegistrationPolicy() {
+  const dialog = document.getElementById('r-policy-dialog');
+
+  if (dialog.open) dialog.close();
+}
+
 function showRegisterPage() {
+  if (!registrationInProgress) resetRegistrationConsent();
   document.getElementById('login-page').style.display = 'none';
   document.getElementById('register-page').style.display = 'flex';
   document.getElementById('register-err').style.display = 'none';
   window.scrollTo(0, 0);
 }
 function showLoginPage() {
+  closeRegistrationPolicy();
+  resetRegistrationConsent();
   document.getElementById('register-page').style.display = 'none';
   document.getElementById('login-page').style.display = 'flex';
   window.scrollTo(0, 0);
@@ -910,6 +982,16 @@ function showRegisterErr(msg) {
 }
 
 async function handleRegister() {
+  if (registrationInProgress) return;
+
+  if (!hasRegistrationConsent()) {
+    showRegisterErr(
+      'Please accept both the Terms and Conditions and Data Privacy Policy.'
+    );
+    updateRegistrationConsent();
+    return;
+  }
+
   const fullName    = document.getElementById('r-fullname').value.trim();
   const email       = document.getElementById('r-email').value.trim().toLowerCase();
   const pass        = document.getElementById('r-pass').value;
@@ -930,11 +1012,18 @@ async function handleRegister() {
 
   const btn = document.getElementById('register-btn');
   const origText = btn.textContent;
-  btn.textContent = 'Checking email...'; btn.disabled = true;
+  registrationInProgress = true;
+  btn.textContent = 'Checking email...';
+  updateRegistrationConsent();
 
   try {
     const check = await validateEmail(email, { checkDuplicate: true });
     if (!check.ok) { showRegisterErr(check.msg); return; }
+
+    if (!hasRegistrationConsent()) {
+      showRegisterErr('Both policies must be accepted.');
+      return;
+    }
 
     btn.textContent = 'Creating account...';
 
@@ -976,7 +1065,9 @@ async function handleRegister() {
   } catch (e) {
     showRegisterErr(friendlyAuthError(e));
   } finally {
-    btn.textContent = origText; btn.disabled = false;
+    registrationInProgress = false;
+    btn.textContent = origText;
+    updateRegistrationConsent();
   }
 }
 

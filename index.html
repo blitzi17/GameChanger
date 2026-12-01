@@ -161,7 +161,83 @@
     <!-- handleRegister() in script.js validates the email, then calls
          supabase.auth.signUp(), which creates the user in Authentication → Users
          and sends the confirmation email. -->
-    <button id="register-btn" class="login-btn-base login-btn-member" onclick="handleRegister()">Register →</button>
+    <!-- REGISTRATION_CONSENT_V1 -->
+    <div class="registration-consent">
+
+      <div class="registration-consent-row">
+        <input type="checkbox"
+               id="r-terms"
+               required
+               autocomplete="off"
+               onchange="updateRegistrationConsent()">
+
+        <div>
+          <label for="r-terms">I agree to the</label>
+          <button type="button"
+                  class="registration-policy-link"
+                  onclick="openRegistrationPolicy('terms')">
+            Terms and Conditions
+          </button>.
+        </div>
+      </div>
+
+      <div class="registration-consent-row">
+        <input type="checkbox"
+               id="r-privacy"
+               required
+               autocomplete="off"
+               onchange="updateRegistrationConsent()">
+
+        <div>
+          <label for="r-privacy">I have read and agree to the</label>
+          <button type="button"
+                  class="registration-policy-link"
+                  onclick="openRegistrationPolicy('privacy')">
+            Data Privacy Policy
+          </button>.
+        </div>
+      </div>
+
+      <div id="r-consent-hint"
+           class="registration-consent-hint"
+           aria-live="polite">
+        Please accept both policies to continue.
+      </div>
+
+    </div>
+
+    <dialog id="r-policy-dialog"
+            class="registration-policy-dialog"
+            aria-labelledby="r-policy-title">
+
+      <div class="registration-policy-header">
+        <h2 id="r-policy-title"></h2>
+
+        <button type="button"
+                class="registration-policy-close"
+                aria-label="Close policy"
+                onclick="closeRegistrationPolicy()">×</button>
+      </div>
+
+      <div class="registration-policy-content"
+           id="r-policy-content"></div>
+
+      <p class="registration-policy-note">
+        Prototype policy — subject to final review and approval.
+      </p>
+
+      <button type="button"
+              class="login-btn-base login-btn-member"
+              onclick="closeRegistrationPolicy()">
+        Close
+      </button>
+
+    </dialog>
+
+    <button id="register-btn"
+            class="login-btn-base login-btn-member"
+            onclick="handleRegister()"
+            disabled>Register →</button>
     <div id="register-err" style="display:none;font-size:12px;margin-top:8px;text-align:center;padding:9px 12px;background:var(--red-l);color:var(--red-d);border-radius:9px;width:100%;"></div>
 
     <div style="text-align:center;font-size:13px;color:var(--t2);margin-top:14px;">
