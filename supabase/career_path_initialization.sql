@@ -1,12 +1,10 @@
+
 -- ============================================================
--- QUERY #120
--- Member Career Path Initialization
--- Purpose: Initialize missing member progress records
--- without overwriting existing achievements.
--- Type: MODIFYING (when executed against a database)
+-- Career Path Member Initialization
 --
--- Entry nodes start unlocked.
--- Intermediate and Advanced nodes require prerequisites.
+-- Entry starts unlocked at 0%.
+-- Intermediate and Mastery require completed prerequisites.
+-- Existing member progress is preserved.
 -- ============================================================
 
 BEGIN;
@@ -27,23 +25,33 @@ DECLARE
 BEGIN
 
     -- 1. Validate member identity.
-
     IF p_user_id IS NULL THEN
         RAISE EXCEPTION 'Member ID is required.';
     END IF;
 
-    IF NOT EXISTS (
-        SELECT 1
-        FROM public.users
-        WHERE user_id = p_user_id
-          AND role = 'MEMBER'
-          AND account_status = 'Active'
-    ) THEN
+    -- 2. Serialize initialization and progression
+    -- for the same member.
+    PERFORM 1
+    FROM public.users
+    WHERE user_id = p_user_id
+      AND role = 'MEMBER'
+      AND account_status = 'Active'
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'Active member account required.';
     END IF;
 
-    -- 2. Initialize missing progress records.
+    -- 3. Confirm the Career Path configuration exists.
+    IF (
+        SELECT COUNT(*)
+        FROM public.career_nodes
+    ) <> 18 THEN
+        RAISE EXCEPTION
+            'Career Path configuration is incomplete.';
+    END IF;
 
+    -- 4. Initialize missing progress records.
     INSERT INTO public.member_skill_progress (
         user_id,
         node_id,
@@ -57,17 +65,7 @@ BEGIN
         n.node_id,
 
         CASE
-            WHEN n.prerequisite_node_id IS NULL
-                THEN 'IN_PROGRESS'
-            WHEN EXISTS (
-                SELECT 1
-                FROM public.member_skill_progress p
-                WHERE p.user_id = p_user_id
-                  AND p.node_id = n.prerequisite_node_id
-                  AND p.status = 'COMPLETED'
-                  AND p.progress_percentage = 100
-                  AND p.completed_at IS NOT NULL
-            )
+            WHEN eligibility.is_unlocked
                 THEN 'IN_PROGRESS'
             ELSE 'LOCKED'
         END::public.node_status_enum,
@@ -75,17 +73,7 @@ BEGIN
         0,
 
         CASE
-            WHEN n.prerequisite_node_id IS NULL
-                THEN now()
-            WHEN EXISTS (
-                SELECT 1
-                FROM public.member_skill_progress p
-                WHERE p.user_id = p_user_id
-                  AND p.node_id = n.prerequisite_node_id
-                  AND p.status = 'COMPLETED'
-                  AND p.progress_percentage = 100
-                  AND p.completed_at IS NOT NULL
-            )
+            WHEN eligibility.is_unlocked
                 THEN now()
             ELSE NULL
         END,
@@ -94,28 +82,63 @@ BEGIN
 
     FROM public.career_nodes n
 
+    CROSS JOIN LATERAL (
+        SELECT (
+            n.prerequisite_node_id IS NULL
+
+            OR EXISTS (
+                SELECT 1
+                FROM public.member_skill_progress p
+                WHERE p.user_id = p_user_id
+                  AND p.node_id = n.prerequisite_node_id
+                  AND p.status = 'COMPLETED'
+                  AND p.progress_percentage = 100
+                  AND p.completed_at IS NOT NULL
+            )
+        ) AS is_unlocked
+    ) eligibility
+
+    ORDER BY
+        n.area_of_expertise,
+        CASE n.mastery_tier::text
+            WHEN 'Entry' THEN 1
+            WHEN 'Mid' THEN 2
+            WHEN 'Master' THEN 3
+            ELSE 4
+        END
+
     ON CONFLICT (user_id, node_id)
     DO NOTHING;
 
     GET DIAGNOSTICS v_inserted = ROW_COUNT;
+
+    -- 5. Verify that the member has all 18 progress records.
+    IF (
+        SELECT COUNT(*)
+        FROM public.member_skill_progress p
+        JOIN public.career_nodes n
+          ON n.node_id = p.node_id
+        WHERE p.user_id = p_user_id
+    ) <> 18 THEN
+        RAISE EXCEPTION
+            'Member Career Path initialization is incomplete.';
+    END IF;
 
     RETURN v_inserted;
 
 END;
 $function$;
 
--- 3. Restrict initialization to trusted backend access.
-
+-- 6. Restrict direct function execution.
 REVOKE ALL PRIVILEGES
 ON FUNCTION public.career_path_initialize_member(uuid)
-FROM PUBLIC, anon, authenticated;
+FROM PUBLIC, anon, authenticated, service_role;
 
 GRANT EXECUTE
 ON FUNCTION public.career_path_initialize_member(uuid)
 TO service_role;
 
--- 4. Initialize existing active members.
-
+-- 7. Initialize existing active members.
 DO $initialize_members$
 DECLARE
     v_member record;
@@ -126,6 +149,7 @@ BEGIN
         FROM public.users
         WHERE role = 'MEMBER'
           AND account_status = 'Active'
+        ORDER BY user_id
     LOOP
 
         PERFORM public.career_path_initialize_member(
