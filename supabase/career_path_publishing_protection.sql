@@ -1,13 +1,15 @@
+
 -- ============================================================
--- QUERY #136
 -- Career Path Session Publishing Protection
--- Purpose: Require valid mastery tier assignments before
--- publishing new sessions or existing drafts.
--- Type: MODIFYING (when executed against a database)
+--
+-- Requires valid expertise and mastery tier assignments
+-- before publishing new sessions or existing drafts.
+--
+-- Allows incomplete drafts.
+-- Preserves existing unassigned published sessions.
+-- Preserves existing HitPay, Zoom and audit triggers.
 --
 -- REVIEW CANDIDATE - NOT APPROVED FOR DEPLOYMENT
--- Existing unassigned published sessions remain compatible.
--- Existing HitPay, Zoom, and audit triggers are preserved.
 -- ============================================================
 
 BEGIN;
@@ -29,7 +31,14 @@ BEGIN
         'public.career_path_protect_session_assignment()'
     ) IS NULL THEN
         RAISE EXCEPTION
-            'Apply Career Path Query #123 first.';
+            'Career Path session assignment protection is required.';
+    END IF;
+
+    IF to_regprocedure(
+        'public.career_path_prerequisite_met(uuid,uuid)'
+    ) IS NULL THEN
+        RAISE EXCEPTION
+            'Career Path prerequisite protection is required.';
     END IF;
 
 END;
@@ -50,7 +59,7 @@ DECLARE
 
 BEGIN
 
-    -- Require assignment for newly created sessions
+    -- 3. Require assignment for newly created sessions
     -- entering a published or active status.
 
     IF TG_OP = 'INSERT' THEN
@@ -71,6 +80,7 @@ BEGIN
             'Draft',
             'Cancelled'
         )
+
         AND NEW.session_status::text IN (
             'Upcoming',
             'Live',
@@ -85,12 +95,16 @@ BEGIN
         -- from a published or active session.
 
         IF OLD.node_id IS NOT NULL
-        AND NEW.node_id IS NULL
-        AND NEW.session_status::text IN (
-            'Upcoming',
-            'Live',
-            'Completed'
-        ) THEN
+
+           AND NEW.node_id IS NULL
+
+           AND NEW.session_status::text IN (
+               'Upcoming',
+               'Live',
+               'Completed'
+           )
+
+        THEN
 
             RAISE EXCEPTION
                 'A published session cannot have its Career Path assignment removed.';
@@ -99,29 +113,41 @@ BEGIN
 
     END IF;
 
-    -- Preserve existing unassigned sessions unless
-    -- they enter a publishing transition.
+    -- 4. Require assignment during publishing.
 
-    IF NOT v_requires_assignment THEN
-        RETURN NEW;
-    END IF;
-
-    -- 3. Require a mastery tier assignment.
-
-    IF NEW.node_id IS NULL THEN
+    IF v_requires_assignment
+       AND NEW.node_id IS NULL
+    THEN
 
         RAISE EXCEPTION
             'Select a Career Path mastery tier before publishing this session.';
 
     END IF;
 
-    -- 4. Validate the selected mastery node.
+    -- 5. Preserve incomplete drafts and existing
+    -- unassigned published sessions.
+    --
+    -- Legacy sessions may continue through their
+    -- existing Zoom and attendance workflows.
+
+    IF NEW.node_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    -- 6. Validate all assigned sessions.
+    --
+    -- The selected mastery node must belong to
+    -- the selected area of expertise.
 
     IF NOT EXISTS (
         SELECT 1
+
         FROM public.career_nodes n
+
         WHERE n.node_id = NEW.node_id
-          AND n.area_of_expertise = NEW.area_of_expertise
+
+          AND n.area_of_expertise =
+              NEW.area_of_expertise
     ) THEN
 
         RAISE EXCEPTION
@@ -134,15 +160,19 @@ BEGIN
 END;
 $function$;
 
--- 5. Restrict direct function execution.
+-- 7. Restrict direct function execution.
 
 REVOKE ALL PRIVILEGES
 ON FUNCTION
-    public.career_path_protect_session_publishing()
+public.career_path_protect_session_publishing()
 FROM PUBLIC, anon, authenticated, service_role;
 
--- 6. Install publishing protection independently
+-- 8. Install publishing protection independently
 -- of existing session protection triggers.
+
+DROP TRIGGER IF EXISTS
+trg_career_path_session_publishing
+ON public.training_sessions;
 
 CREATE TRIGGER trg_career_path_session_publishing
 BEFORE INSERT OR UPDATE OF
@@ -152,6 +182,6 @@ BEFORE INSERT OR UPDATE OF
 ON public.training_sessions
 FOR EACH ROW
 EXECUTE FUNCTION
-    public.career_path_protect_session_publishing();
+public.career_path_protect_session_publishing();
 
 COMMIT;
