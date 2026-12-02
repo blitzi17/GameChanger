@@ -1,12 +1,12 @@
+
 -- ============================================================
--- QUERY #126
 -- Member Career Path Retrieval
--- Purpose: Retrieve Career Path nodes, stored progress,
--- prerequisites and associated training sessions.
--- Type: MODIFYING (when executed against a database)
 --
--- The resulting RPC is read-only.
--- Existing dashboard functions remain unchanged.
+-- Provides mastery nodes, prerequisites, verified counts,
+-- additional accomplishments and associated sessions.
+--
+-- Read-only RPC for authenticated active members.
+-- Existing member dashboard functions remain unchanged.
 -- ============================================================
 
 BEGIN;
@@ -14,7 +14,22 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
--- 1. Create the member-facing Career Path RPC.
+-- 1. Validate required dependencies.
+
+DO $career_dependencies$
+BEGIN
+
+    IF to_regprocedure(
+        'public.career_path_qualifying_session_ids(uuid,uuid)'
+    ) IS NULL THEN
+        RAISE EXCEPTION
+            'Career Path verified attendance migration is required.';
+    END IF;
+
+END;
+$career_dependencies$;
+
+-- 2. Create the member-facing Career Path RPC.
 
 CREATE OR REPLACE FUNCTION
 public.member_career_path()
@@ -29,7 +44,7 @@ DECLARE
     v_nodes jsonb;
 BEGIN
 
-    -- 2. Require an authenticated active member.
+    -- 3. Require an authenticated active member.
 
     IF v_user_id IS NULL THEN
         RAISE EXCEPTION 'Authentication required.';
@@ -38,22 +53,26 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM public.users u
+
         WHERE u.user_id = v_user_id
           AND u.role = 'MEMBER'
           AND u.account_status = 'Active'
     ) THEN
-        RAISE EXCEPTION 'Active member account required.';
+        RAISE EXCEPTION
+            'Active member account required.';
     END IF;
 
-    -- 3. Retrieve mastery nodes and stored progress.
+    -- 4. Retrieve mastery nodes and member progress.
 
     SELECT COALESCE(
         jsonb_agg(
             jsonb_build_object(
 
-                'node_id', n.node_id,
+                'node_id',
+                    n.node_id,
 
-                'title', n.title,
+                'title',
+                    n.title,
 
                 'area_of_expertise',
                     n.area_of_expertise,
@@ -68,7 +87,7 @@ BEGIN
                     CASE n.mastery_tier::text
                         WHEN 'Entry' THEN 'Entry'
                         WHEN 'Mid' THEN 'Intermediate'
-                        WHEN 'Master' THEN 'Advanced'
+                        WHEN 'Master' THEN 'Mastery'
                         ELSE n.mastery_tier::text
                     END,
 
@@ -81,12 +100,14 @@ BEGIN
                 'required_completion_count',
                     n.required_completion_count,
 
+                -- Stored mastery progress.
+
                 'status',
                     COALESCE(
                         p.status::text,
                         CASE
-                            WHEN n.prerequisite_node_id IS NULL
-                            THEN 'IN_PROGRESS'
+                            WHEN eligibility.prerequisite_met
+                                THEN 'IN_PROGRESS'
                             ELSE 'LOCKED'
                         END
                     ),
@@ -104,21 +125,38 @@ BEGIN
                     p.completed_at,
 
                 'prerequisite_met',
-                    (
-                        n.prerequisite_node_id IS NULL
-                        OR EXISTS (
-                            SELECT 1
-                            FROM public.member_skill_progress pp
-                            WHERE pp.user_id = v_user_id
-                              AND pp.node_id =
-                                  n.prerequisite_node_id
-                              AND pp.status = 'COMPLETED'
-                              AND pp.progress_percentage = 100
-                              AND pp.completed_at IS NOT NULL
-                        )
+                    eligibility.prerequisite_met,
+
+                'is_locked',
+                    NOT eligibility.prerequisite_met,
+
+                -- Verified attendance counts.
+
+                'qualifying_session_count',
+                    verified.qualifying_count,
+
+                'mastery_session_count',
+                    LEAST(
+                        verified.qualifying_count,
+                        n.required_completion_count
                     ),
 
-                -- 4. Retrieve associated training sessions.
+                'remaining_qualifying_sessions',
+                    GREATEST(
+                        0,
+                        n.required_completion_count -
+                        verified.qualifying_count
+                    ),
+
+                'additional_accomplishments',
+                    GREATEST(
+                        0,
+                        verified.qualifying_count -
+                        n.required_completion_count
+                    ),
+
+                -- 5. Retrieve associated training sessions.
+                -- Locked tiers remain visible for preview.
 
                 'sessions',
                     COALESCE(
@@ -129,6 +167,9 @@ BEGIN
                                     'session_id',
                                         s.session_id,
 
+                                    'node_id',
+                                        s.node_id,
+
                                     'title',
                                         s.title,
 
@@ -137,6 +178,9 @@ BEGIN
 
                                     'speaker_name',
                                         s.speaker_name,
+
+                                    'speaker_title',
+                                        s.speaker_title,
 
                                     'scheduled_start',
                                         s.scheduled_start,
@@ -166,6 +210,19 @@ BEGIN
                                     'attendance_status',
                                         r.attendance_status,
 
+                                    'requires_payment',
+                                        s.admission_fee > 0,
+
+                                    'qualifies_for_mastery',
+                                        s.session_id =
+                                        ANY(verified.session_ids),
+
+                                    'required_attendance_percentage',
+                                        80,
+
+                                    'prerequisite_met',
+                                        eligibility.prerequisite_met,
+
                                     'is_available',
                                         (
                                             s.session_status IN (
@@ -173,9 +230,30 @@ BEGIN
                                                 'Live'
                                             )
                                             AND s.scheduled_end > now()
+                                        ),
+
+                                    -- Preliminary registration
+                                    -- availability only.
+                                    -- Final eligibility is enforced
+                                    -- by registration/payment RPCs.
+
+                                    'can_request_registration',
+                                        (
+                                            eligibility.prerequisite_met
+
+                                            AND r.registration_id
+                                                IS NULL
+
+                                            AND s.session_status IN (
+                                                'Upcoming',
+                                                'Live'
+                                            )
+
+                                            AND s.scheduled_end > now()
                                         )
 
                                 )
+
                                 ORDER BY
                                     s.scheduled_start,
                                     s.session_id
@@ -185,6 +263,7 @@ BEGIN
 
                             LEFT JOIN
                                 public.session_registrations r
+
                               ON r.session_id = s.session_id
                              AND r.user_id = v_user_id
 
@@ -199,28 +278,38 @@ BEGIN
                                           'Upcoming',
                                           'Live'
                                       )
+
                                       AND s.scheduled_end > now()
                                   )
+
                                   OR (
                                       s.session_status = 'Completed'
-                                      AND r.registration_id IS NOT NULL
+
+                                      AND r.registration_id
+                                          IS NOT NULL
                                   )
                               )
                         ),
+
                         '[]'::jsonb
                     )
 
             )
+
             ORDER BY
                 n.area_of_expertise::text,
+
                 CASE n.mastery_tier::text
                     WHEN 'Entry' THEN 1
                     WHEN 'Mid' THEN 2
                     WHEN 'Master' THEN 3
                     ELSE 4
                 END
+
         ),
+
         '[]'::jsonb
+
     )
     INTO v_nodes
 
@@ -228,19 +317,74 @@ BEGIN
 
     LEFT JOIN public.member_skill_progress p
       ON p.node_id = n.node_id
-     AND p.user_id = v_user_id;
+     AND p.user_id = v_user_id
 
-    -- 5. Return the member's Career Path.
+    -- 6. Evaluate the mastery prerequisite.
+
+    CROSS JOIN LATERAL (
+        SELECT (
+            n.prerequisite_node_id IS NULL
+
+            OR EXISTS (
+                SELECT 1
+
+                FROM public.member_skill_progress pp
+
+                JOIN public.career_nodes pn
+                  ON pn.node_id = pp.node_id
+
+                WHERE pp.user_id = v_user_id
+
+                  AND pp.node_id =
+                      n.prerequisite_node_id
+
+                  AND pn.area_of_expertise =
+                      n.area_of_expertise
+
+                  AND pp.status = 'COMPLETED'
+                  AND pp.progress_percentage = 100
+                  AND pp.completed_at IS NOT NULL
+            )
+        ) AS prerequisite_met
+
+    ) eligibility
+
+    -- 7. Reuse the centralized attendance qualification.
+    -- Sandbox-paid sessions are automatically excluded.
+
+    CROSS JOIN LATERAL (
+        SELECT
+
+            COUNT(*)::integer AS qualifying_count,
+
+            COALESCE(
+                array_agg(q.session_id),
+                ARRAY[]::uuid[]
+            ) AS session_ids
+
+        FROM public.career_path_qualifying_session_ids(
+            v_user_id,
+            n.node_id
+        ) q
+
+    ) verified;
+
+    -- 8. Return the member's Career Path.
 
     RETURN jsonb_build_object(
-        'user_id', v_user_id,
-        'nodes', v_nodes
+
+        'user_id',
+            v_user_id,
+
+        'nodes',
+            v_nodes
+
     );
 
 END;
 $function$;
 
--- 6. Restrict RPC access.
+-- 9. Restrict RPC access.
 
 REVOKE ALL PRIVILEGES
 ON FUNCTION public.member_career_path()
