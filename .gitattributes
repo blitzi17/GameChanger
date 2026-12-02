@@ -1,0 +1,4 @@
+# Preserve exact bytes of fingerprint-sensitive integration migrations.
+supabase/migrations/20261201000100_hitpay_zoom_completion_compatibility.sql -text
+supabase/migrations/20261201000200_hitpay_checkout_session_protection.sql -text
+supabase/migrations/20261201000300_zoom_session_completion_protection.sql -text
