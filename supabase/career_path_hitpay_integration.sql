@@ -518,37 +518,44 @@ BEGIN
 
             (
                 'public.hitpay_check_eligibility(uuid)',
+                true,
                 true
             ),
 
             (
                 'public.hitpay_create_pending(uuid)',
+                true,
                 true
             ),
 
             (
                 'public.hitpay_claim_checkout(uuid,uuid)',
-                false
+                false,
+                true
             ),
 
             (
                 'public.hitpay_finalize_payment(text,text,text,numeric,text,public.payment_channel_enum,text,jsonb)',
-                false
+                false,
+                true
             ),
 
             (
                 'public.hitpay_lock_checkout_session(uuid,uuid)',
+                false,
                 false
             ),
 
             (
                 'public.hitpay_save_checkout(uuid,uuid,text,text)',
-                false
+                false,
+                true
             )
 
         ) AS permissions(
             function_signature,
-            authenticated_allowed
+            authenticated_allowed,
+            service_role_allowed
         )
 
     LOOP
@@ -598,14 +605,16 @@ BEGIN
 
         END IF;
 
-        IF NOT has_function_privilege(
+        IF has_function_privilege(
             'service_role',
             v_function.function_signature,
             'EXECUTE'
-        ) THEN
+        ) IS DISTINCT FROM
+            v_function.service_role_allowed
+        THEN
 
             RAISE EXCEPTION
-                'Trusted backend HitPay access is missing: %',
+                'Unexpected service role HitPay access: %',
                 v_function.function_signature;
 
         END IF;
