@@ -1,12 +1,17 @@
+
 -- ============================================================
--- QUERY #121
 -- Career Path Progression Engine
--- Purpose: Calculate mastery progress and unlock the next tier.
--- Type: MODIFYING (when executed against a database)
 --
--- Trusted backend only.
--- Attendance verification must occur before calling this function.
--- Does not modify existing Zoom or payment functions.
+-- Entry        = 10 qualifying sessions
+-- Intermediate = 15 qualifying sessions
+-- Mastery      = 20 qualifying sessions
+--
+-- Progress is capped at 100%.
+-- Additional qualifying sessions are recognized separately.
+-- Previously earned progress is preserved.
+--
+-- Internal function only.
+-- Qualifying counts must come from verified attendance.
 -- ============================================================
 
 BEGIN;
@@ -14,6 +19,21 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
+-- 1. Validate required dependencies.
+DO $career_dependencies$
+BEGIN
+
+    IF to_regprocedure(
+        'public.career_path_initialize_member(uuid)'
+    ) IS NULL THEN
+        RAISE EXCEPTION
+            'Career Path member initialization is required.';
+    END IF;
+
+END;
+$career_dependencies$;
+
+-- 2. Create the progression engine.
 CREATE OR REPLACE FUNCTION public.career_path_apply_progress(
     p_user_id uuid,
     p_node_id uuid,
@@ -27,13 +47,18 @@ AS $function$
 DECLARE
     v_node public.career_nodes%ROWTYPE;
     v_progress public.member_skill_progress%ROWTYPE;
+
     v_percentage numeric;
     v_status public.node_status_enum;
+
+    v_mastery_count integer;
+    v_additional_count integer;
+    v_remaining_count integer;
+
     v_unlocked integer := 0;
 BEGIN
 
-    -- 1. Validate trusted backend input.
-
+    -- 3. Validate internal input.
     IF p_user_id IS NULL
        OR p_node_id IS NULL
        OR p_qualifying_count IS NULL
@@ -42,8 +67,7 @@ BEGIN
         RAISE EXCEPTION 'Invalid Career Path input.';
     END IF;
 
-    -- 2. Serialize progression updates for this member.
-
+    -- 4. Serialize progression updates for the member.
     PERFORM 1
     FROM public.users
     WHERE user_id = p_user_id
@@ -55,8 +79,7 @@ BEGIN
         RAISE EXCEPTION 'Active member account required.';
     END IF;
 
-    -- 3. Retrieve the mastery node.
-
+    -- 5. Retrieve the mastery node.
     SELECT *
     INTO v_node
     FROM public.career_nodes
@@ -66,31 +89,47 @@ BEGIN
         RAISE EXCEPTION 'Career Path node not found.';
     END IF;
 
-    -- 4. Initialize missing progress records.
+    -- Validate the configured mastery threshold.
+    IF v_node.required_completion_count IS DISTINCT FROM (
+        CASE v_node.mastery_tier::text
+            WHEN 'Entry' THEN 10
+            WHEN 'Mid' THEN 15
+            WHEN 'Master' THEN 20
+            ELSE NULL
+        END
+    )
+    OR v_node.required_completion_count IS NULL
+    THEN
+        RAISE EXCEPTION
+            'Invalid Career Path mastery threshold.';
+    END IF;
 
+    -- 6. Initialize missing member progress records.
     PERFORM public.career_path_initialize_member(
         p_user_id
     );
 
-    -- 5. Enforce the prerequisite.
-
+    -- 7. Enforce the prerequisite.
     IF v_node.prerequisite_node_id IS NOT NULL
        AND NOT EXISTS (
            SELECT 1
-           FROM public.member_skill_progress
-           WHERE user_id = p_user_id
-             AND node_id = v_node.prerequisite_node_id
-             AND status = 'COMPLETED'
-             AND progress_percentage = 100
-             AND completed_at IS NOT NULL
+           FROM public.member_skill_progress p
+           JOIN public.career_nodes n
+             ON n.node_id = p.node_id
+           WHERE p.user_id = p_user_id
+             AND p.node_id = v_node.prerequisite_node_id
+             AND n.area_of_expertise =
+                 v_node.area_of_expertise
+             AND p.status = 'COMPLETED'
+             AND p.progress_percentage = 100
+             AND p.completed_at IS NOT NULL
        )
     THEN
         RAISE EXCEPTION
             'Complete the prerequisite mastery tier first.';
     END IF;
 
-    -- 6. Retrieve and lock the existing progress record.
-
+    -- 8. Retrieve and lock the current progress record.
     SELECT *
     INTO v_progress
     FROM public.member_skill_progress
@@ -102,24 +141,42 @@ BEGIN
         RAISE EXCEPTION 'Progress record not found.';
     END IF;
 
-    -- 7. Calculate progress using the exact session ratio.
-    -- Additional sessions cannot increase progress above 100%.
+    -- 9. Calculate qualifying session totals.
+    v_mastery_count := LEAST(
+        p_qualifying_count,
+        v_node.required_completion_count
+    );
 
+    v_additional_count := GREATEST(
+        0,
+        p_qualifying_count -
+        v_node.required_completion_count
+    );
+
+    v_remaining_count := GREATEST(
+        0,
+        v_node.required_completion_count -
+        p_qualifying_count
+    );
+
+    -- 10. Calculate mastery progress.
     v_percentage := LEAST(
         100::numeric,
         ROUND(
-            p_qualifying_count::numeric * 100
+            v_mastery_count::numeric * 100
             / v_node.required_completion_count,
             2
         )
     );
 
-    -- 8. Preserve previously earned progress.
+    -- Preserve previously earned mastery progress.
     -- Attendance corrections require a separate reviewed policy.
-
-    v_percentage := GREATEST(
-        v_percentage,
-        v_progress.progress_percentage
+    v_percentage := LEAST(
+        100::numeric,
+        GREATEST(
+            v_percentage,
+            v_progress.progress_percentage
+        )
     );
 
     v_status := CASE
@@ -128,68 +185,115 @@ BEGIN
         ELSE 'IN_PROGRESS'
     END::public.node_status_enum;
 
-    -- 9. Update the current mastery tier.
-
+    -- 11. Update the current mastery tier.
+    -- Avoid unnecessary writes during repeated synchronization.
     UPDATE public.member_skill_progress
     SET
         progress_percentage = v_percentage,
+
         status = v_status,
-        unlocked_at = COALESCE(unlocked_at, now()),
+
+        unlocked_at = COALESCE(
+            unlocked_at,
+            now()
+        ),
+
         completed_at = CASE
             WHEN v_status = 'COMPLETED'
                 THEN COALESCE(completed_at, now())
             ELSE NULL
-        END
+        END,
+
+        updated_at = now()
+
     WHERE user_id = p_user_id
-      AND node_id = p_node_id;
+      AND node_id = p_node_id
 
-    -- 10. Unlock the next tier when completion reaches 100%.
+      AND (
+          progress_percentage IS DISTINCT FROM v_percentage
+          OR status IS DISTINCT FROM v_status
+          OR unlocked_at IS NULL
+          OR (
+              v_status = 'COMPLETED'
+              AND completed_at IS NULL
+          )
+          OR (
+              v_status <> 'COMPLETED'
+              AND completed_at IS NOT NULL
+          )
+      );
 
+    -- 12. Unlock the next tier within the same expertise.
     IF v_status = 'COMPLETED' THEN
 
         UPDATE public.member_skill_progress p
         SET
             status = 'IN_PROGRESS',
-            unlocked_at = COALESCE(p.unlocked_at, now())
+
+            unlocked_at = COALESCE(
+                p.unlocked_at,
+                now()
+            ),
+
+            updated_at = now()
+
         FROM public.career_nodes n
+
         WHERE p.user_id = p_user_id
           AND p.node_id = n.node_id
           AND n.prerequisite_node_id = p_node_id
-          AND n.area_of_expertise = v_node.area_of_expertise
+          AND n.area_of_expertise =
+              v_node.area_of_expertise
           AND p.status = 'LOCKED';
 
         GET DIAGNOSTICS v_unlocked = ROW_COUNT;
 
     END IF;
 
-    -- 11. Return the updated progression result.
-
+    -- 13. Return the progression summary.
     RETURN jsonb_build_object(
-        'user_id', p_user_id,
-        'node_id', p_node_id,
-        'qualifying_sessions', p_qualifying_count,
+
+        'user_id',
+            p_user_id,
+
+        'node_id',
+            p_node_id,
+
+        'qualifying_sessions',
+            p_qualifying_count,
+
         'required_sessions',
             v_node.required_completion_count,
-        'progress_percentage', v_percentage,
-        'status', v_status,
-        'newly_unlocked_nodes', v_unlocked
+
+        'mastery_sessions',
+            v_mastery_count,
+
+        'additional_accomplishments',
+            v_additional_count,
+
+        'remaining_sessions',
+            v_remaining_count,
+
+        'progress_percentage',
+            v_percentage,
+
+        'status',
+            v_status,
+
+        'newly_unlocked_nodes',
+            v_unlocked
+
     );
 
 END;
 $function$;
 
--- 12. Restrict execution to the trusted backend.
-
+-- 14. Prevent direct execution of the progression engine.
+-- Only authorized internal database functions may invoke it.
 REVOKE ALL PRIVILEGES
 ON FUNCTION public.career_path_apply_progress(
     uuid, uuid, integer
 )
-FROM PUBLIC, anon, authenticated;
-
-GRANT EXECUTE
-ON FUNCTION public.career_path_apply_progress(
-    uuid, uuid, integer
-)
-TO service_role;
+FROM PUBLIC, anon, authenticated, service_role;
 
 COMMIT;
