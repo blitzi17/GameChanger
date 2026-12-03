@@ -32,7 +32,7 @@ REVOKE ALL PRIVILEGES
 ON TABLE
     public.career_nodes,
     public.member_skill_progress
-FROM PUBLIC, anon, authenticated;
+FROM PUBLIC, anon, authenticated, service_role;
 
 -- 3. Remove explicit column-level permissions.
 
@@ -74,7 +74,7 @@ BEGIN
         EXECUTE format(
             'REVOKE ALL PRIVILEGES (%s)
              ON TABLE public.%I
-             FROM PUBLIC, anon, authenticated',
+             FROM PUBLIC, anon, authenticated, service_role',
             v_columns,
             v_table
         );
@@ -287,7 +287,8 @@ BEGIN
                 'DELETE',
                 'TRUNCATE',
                 'REFERENCES',
-                'TRIGGER'
+                'TRIGGER',
+                'MAINTAIN'
             ]
             LOOP
 
@@ -339,6 +340,88 @@ BEGIN
 
 END;
 $career_security$;
+
+-- 11a. Validate trusted backend table permissions.
+
+DO $career_service_role_security$
+DECLARE
+    v_table text;
+    v_privilege text;
+    v_expected boolean;
+BEGIN
+    FOREACH v_table IN ARRAY ARRAY[
+        'public.career_nodes',
+        'public.member_skill_progress'
+    ]
+    LOOP
+
+        FOREACH v_privilege IN ARRAY ARRAY[
+            'SELECT',
+            'INSERT',
+            'UPDATE',
+            'DELETE',
+            'TRUNCATE',
+            'REFERENCES',
+            'TRIGGER',
+            'MAINTAIN'
+        ]
+        LOOP
+
+            v_expected := v_privilege IN (
+                'SELECT',
+                'INSERT',
+                'UPDATE',
+                'DELETE'
+            );
+
+            IF has_table_privilege(
+                'service_role',
+                v_table,
+                v_privilege
+            ) IS DISTINCT FROM v_expected THEN
+
+                RAISE EXCEPTION
+                    'Unexpected service role permission: % on %',
+                    v_privilege,
+                    v_table;
+
+            END IF;
+
+        END LOOP;
+
+        FOREACH v_privilege IN ARRAY ARRAY[
+            'SELECT',
+            'INSERT',
+            'UPDATE',
+            'REFERENCES'
+        ]
+        LOOP
+
+            v_expected := v_privilege IN (
+                'SELECT',
+                'INSERT',
+                'UPDATE'
+            );
+
+            IF has_any_column_privilege(
+                'service_role',
+                v_table,
+                v_privilege
+            ) IS DISTINCT FROM v_expected THEN
+
+                RAISE EXCEPTION
+                    'Unexpected service role column permission: % on %',
+                    v_privilege,
+                    v_table;
+
+            END IF;
+
+        END LOOP;
+
+    END LOOP;
+
+END;
+$career_service_role_security$;
 
 -- 12. Validate effective function permissions.
 
