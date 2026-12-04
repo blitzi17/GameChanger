@@ -388,7 +388,46 @@ function ownsMemberPaymentCache() {
     !!memberPayments;
 }
 
+let cpGeneration = 0;
+let cpContext = null;
+let cpNodes = [];
+let cpDetailGeneration = 0;
+
+function invalidateCareerPathState() {
+  ++cpGeneration;
+  ++cpDetailGeneration;
+
+  cpContext = null;
+  cpNodes = [];
+
+  for (const id of [
+    'm-tree-filters',
+    'm-skill-tree',
+    'm-ni-icon',
+    'm-ni-title',
+    'm-ni-body',
+    'm-ni-prog'
+  ]) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = '';
+  }
+
+  for (const id of [
+    'm-car-level',
+    'm-car-position',
+    'm-car-rank'
+  ]) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = '—';
+  }
+
+  document.getElementById('m-node-modal')
+    ?.classList.remove('open');
+}
+
 function invalidateMemberPaymentState() {
+  invalidateCareerPathState();
+
   memberPaymentAuthGeneration =
     (memberPaymentAuthGeneration || 0) + 1;
 
@@ -1286,7 +1325,6 @@ async function loadPublicStats() {
 let memberData = null;     // result of member_dashboard()
 let adminData  = null;     // result of admin_dashboard()
 let countdownTimer = null;
-let skillTreeArea = 'all';
 let aMembersPage = 1;
 const MEMBERS_PER_PAGE = 20;
 let editingSessionId = null;
@@ -1363,7 +1401,7 @@ async function loadMemberData() {
 
 function renderMemberAll() {
   renderMemberHome();
-  renderSkillTree();
+  if (document.getElementById('mp-career')?.classList.contains('active')) renderSkillTree();
   fillMemberFilters();
   renderMemberAttendance();
   renderMemberCerts();
@@ -1486,88 +1524,91 @@ function renderRecCards(list, emptyText) {
 }
 
 // ── Skill tree (drawn from career_nodes + member_skill_progress) ──
-function renderSkillTree() {
-  const d = md(), me = d.me || {}, st = d.stats || {};
-  setText('m-car-level', (me.mastery_level || '—').toUpperCase());
-  setText('m-car-position', me.position || 'HR Practitioner');
-  const rk = st.province_rank;
-  setText('m-car-rank', me.province ? `${me.province}${rk && rk.rank ? ' · #' + rk.rank + ' Rank' : ''}` : '—');
-
-  const nodes = d.skill_tree || [];
-  const areas = [...new Set(nodes.map(n => n.area))];
-  if (skillTreeArea !== 'all' && !areas.includes(skillTreeArea)) skillTreeArea = 'all';
-  setHtml('m-tree-filters', nodes.length ? [`<div class="fchip ${skillTreeArea === 'all' ? 'active' : ''}" onclick="filterSkillTree('all')">All Areas</div>`]
-    .concat(areas.map(a => `<div class="fchip ${skillTreeArea === a ? 'active' : ''}" onclick="filterSkillTree('${esc(a)}')">${esc(areaStyle(a).short)}</div>`)).join('') : '');
-
-  if (!nodes.length) {
-    setHtml('m-skill-tree', emptyState('🗺', 'No career path nodes yet.<br>They appear here once an admin adds them to the <strong>career_nodes</strong> table.'));
-    return;
+// Career Path: authoritative member RPC, scoped to the active account.
+async function renderSkillTree() {
+  const context = captureMemberPaymentContext();
+  const request = ++cpGeneration;
+  cpContext = context;
+  cpNodes = [];
+  ++cpDetailGeneration;
+  setText('m-car-level', 'CAREER PATH');
+  setText('m-car-position', 'HR Mastery');
+  setText('m-car-rank', 'Loading progress…');
+  setHtml('m-tree-filters', '');
+  setHtml('m-skill-tree', '<p>Loading Career Path…</p>');
+  if (!context) return;
+  try {
+    if (!await verifyMemberPaymentContext(context) || request !== cpGeneration) return;
+    const result = await rpc('member_career_path');
+    if (!await verifyMemberPaymentContext(context) || request !== cpGeneration) return;
+    if (result?.user_id !== context.userId || !Array.isArray(result.nodes)) throw new Error('Invalid Career Path response');
+    cpNodes = result.nodes;
+    drawCareerPath();
+  } catch (error) {
+    if (request !== cpGeneration || !isCurrentMemberPaymentContext(context)) return;
+    setText('m-car-rank', 'Progress unavailable');
+    setHtml('m-skill-tree', '<p>Career Path is unavailable. <button class="btn btn-outline btn-sm" onclick="renderSkillTree()">Retry</button></p>');
   }
-  const W = 660, H = 460, cx = 330, cy = 230;
-  const font = `font-family="'Plus Jakarta Sans'"`;
-  let lines = '', groups = '';
-  areas.forEach((area, ai) => {
-    const angle = -Math.PI / 2 + ai * (2 * Math.PI / areas.length);
-    const list = nodes.map((n, i) => ({ n, i })).filter(x => x.n.area === area);
-    const step = Math.min(85, 175 / Math.max(list.length, 1));
-    const dim = skillTreeArea !== 'all' && skillTreeArea !== area;
-    list.forEach((x, j) => {
-      const dist = 118 + j * step;
-      const px = cx + Math.cos(angle) * dist * 1.45, py = cy + Math.sin(angle) * dist * 0.92;
-      const prevDist = j === 0 ? 34 : 118 + (j - 1) * step;
-      const lx = cx + Math.cos(angle) * prevDist * 1.45, ly = cy + Math.sin(angle) * prevDist * 0.92;
-      lines += `<line x1="${lx.toFixed(1)}" y1="${ly.toFixed(1)}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="#E0E0E0" stroke-width="2" stroke-dasharray="4,3" opacity="${dim ? .25 : 1}"/>`;
-      const n = x.n;
-      const done = n.status === 'COMPLETED', act = n.status === 'IN_PROGRESS';
-      const fill = done ? '#2E7D32' : act ? '#1976D2' : '#BDBDBD';
-      const txt = done || act ? 'white' : '#757575';
-      const words = String(n.title).split(' ');
-      let l1 = '', l2 = '';
-      words.forEach(w => { if ((l1 + ' ' + w).trim().length <= 12 && !l2) l1 = (l1 + ' ' + w).trim(); else l2 = (l2 + ' ' + w).trim(); });
-      if (l2.length > 12) l2 = l2.slice(0, 11) + '…';
-      const label = done ? `<text x="${px}" y="${py + 36}" text-anchor="middle" fill="#2E7D32" font-size="9" font-weight="700" ${font}>✓ Done</text>`
-        : act ? `<text x="${px}" y="${py + 36}" text-anchor="middle" fill="#1976D2" font-size="9" font-weight="700" ${font}>${Math.round(n.progress)}% →</text>`
-        : `<text x="${px}" y="${py + 40}" text-anchor="middle" fill="#9E9E9E" font-size="11">🔒</text>`;
-      groups += `<g style="cursor:pointer;" opacity="${dim ? .2 : 1}" onclick="openNodeMo(${x.i})">
-        <circle cx="${px}" cy="${py}" r="33" fill="${fill}" opacity=".15"/><circle cx="${px}" cy="${py}" r="25" fill="${fill}"${act ? ' style="animation:pulse 1.8s ease-in-out infinite;transform-origin:' + px + 'px ' + py + 'px;"' : ''}/>
-        <text x="${px}" y="${l2 ? py - 2 : py + 3}" text-anchor="middle" fill="${txt}" font-size="7" font-weight="700" ${font}>${esc(l1)}</text>${l2 ? `<text x="${px}" y="${py + 7}" text-anchor="middle" fill="${txt}" font-size="7" ${font}>${esc(l2)}</text>` : ''}
-        ${label}</g>`;
-    });
-    // area label at the end of each spoke
-    const ex = cx + Math.cos(angle) * 78, ey = cy + Math.sin(angle) * 58 + 3;
-    groups += `<text x="${ex}" y="${ey}" text-anchor="middle" fill="${areaStyle(area).color}" font-size="8" font-weight="700" opacity="${dim ? .25 : .9}" ${font}>${esc(areaStyle(area).short)}</text>`;
-  });
-  setHtml('m-skill-tree', `<svg width="100%" viewBox="0 0 ${W} ${H}" style="overflow:visible;">
-    <circle cx="${cx}" cy="${cy}" r="40" fill="#1976D2" opacity=".13"/><circle cx="${cx}" cy="${cy}" r="28" fill="#1976D2" opacity=".22"/><circle cx="${cx}" cy="${cy}" r="20" fill="#1976D2"/>
-    <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="white" ${font} font-size="8" font-weight="800">MASTERY</text><text x="${cx}" y="${cy + 7}" text-anchor="middle" fill="white" ${font} font-size="7">HUB</text>
-    ${lines}${groups}</svg>`);
 }
-function filterSkillTree(area) {
-  skillTreeArea = area;
-  renderSkillTree();
+function drawCareerPath() {
+ if(!isCurrentMemberPaymentContext(cpContext))return;
+ setText('m-car-rank',`${cpNodes.filter(n=>n.status==='COMPLETED').length} of ${cpNodes.length} tiers completed`);
+const palette=[['Recruitment','#176bc2',-1,-.9],['Compliance','#4145a5',1,-.9],['Compensation and Benefits','#a44b35',1.4,0],['Labor Relations','#a52e48',1,.9],['HRIS','#3858a5',-1,.9],['Learning and Development','#7044a1',-1.4,0]];
+const normalize=a=>String(a).toLowerCase().replace(/&/g,'and').replace(/[^a-z]/g,'');
+const areas=palette.map(a=>{const nodes=cpNodes.filter(n=>normalize(n.area_of_expertise)===normalize(a[0])).sort((a,b)=>a.required_completion_count-b.required_completion_count);return [...a,nodes.map(n=>Number(n.qualifying_session_count)||0),nodes];});
+if(areas.some(a=>a[5].length!==3)){setText('m-skill-tree','Career Path configuration unavailable.');return;}
+const thresholds=[10,15,20],tiers=['Entry','Intermediate','Mastery'];
+const root=document.getElementById('m-skill-tree');
+root.innerHTML=`<div class="cp-stage"><svg id="cp-map" viewBox="0 0 1000 720" aria-label="Interactive career path"><defs><pattern id="cp-grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" stroke="#ffffff" stroke-opacity=".045" fill="none"/></pattern></defs><rect width="1000" height="720" fill="url(#cp-grid)"/><g class="camera"></g></svg><div class="cp-tools"><button type="button" data-zoom="minus" aria-label="Zoom out">−</button><button type="button" data-zoom="plus" aria-label="Zoom in">+</button><button type="button" data-zoom="reset">Reset zoom</button></div><div class="cp-map-hint" aria-live="polite"></div></div>`;
+const map=root.querySelector('svg'),cam=map.querySelector('.camera'),hint=root.querySelector('.cp-map-hint');
+const context=cpContext,generation=cpGeneration;
+const current=()=>generation===cpGeneration&&isCurrentMemberPaymentContext(context)&&root.contains(map);
+let selected=-1,zoom=1,panX=0,panY=0,timer,base={x:0,y:0,s:1};
+const hex='0,-60 57,-30 57,30 0,60 -57,30 -57,-30';function node(x,y,lines,color,p,attr='',scale=1){return `<g transform="translate(${x} ${y}) scale(${scale})" ${attr}><polygon class="face" points="${hex}" fill="${color}" stroke="#8191b0" stroke-width="4"/><polygon points="${hex}" pathLength="100" fill="none" stroke="${p===100?'#4ade80':'#ffc52f'}" stroke-width="7" pointer-events="none" stroke-dasharray="${p} ${100-p}" opacity="${p?1:0}"/>${lines.map((t,i)=>`<text y="${(i-(lines.length-1)/2)*17+5}" text-anchor="middle" fill="white" font-size="13" font-weight="650" pointer-events="none">${t}</text>`).join('')}</g>`}function line(x,y,a,b,c='#7087b5'){return `<line x1="${x}" y1="${y}" x2="${a}" y2="${b}" stroke="${c}" stroke-width="2"/>`}let html='';areas.forEach(a=>{a.x=500+a[2]*175;a.y=360+a[3]*175;html+=line(500,360,a.x,a.y)});html+=node(500,360,['START'],'#233b75',0,'',1.12);areas.forEach((a,i)=>{let total=a[4].reduce((s,n,j)=>s+Math.min(n,thresholds[j]),0),p=Math.round(total/45*100),labels=a[0].replace(' and ','|& ').replace('Labor Relations','Labor|Relations').split('|');html+=node(a.x,a.y,[...labels,p+'%'],a[1],p,`class="node" data-area="${i}" role="button" tabindex="0" aria-label="${a[0]}"`,1.13);let len=Math.hypot(a[2],a[3]),ux=a[2]/len,uy=a[3]/len;html+=`<g class="branch" id="branch${i}" inert>`;for(let j=0;j<3;j++){let x=a.x+ux*(155+j*210),y=a.y+uy*(155+j*210),n=a[4][j],p=Math.max(0,Math.min(100,Number(a[5][j].progress_percentage)||0)),locked=a[5][j].is_locked===true;html+=`<g class="tier" style="--dx:${-ux*80}px;--dy:${-uy*80}px;transition-delay:${j*100}ms">`+line(x-ux*(j?210:155),y-uy*(j?210:155),x,y);const completed=(a[5][j].sessions||[]).filter(s=>s.qualifies_for_mastery===true);for(let k=0;k<completed.length;k++){let side=k%2?1:-1,idx=Math.floor(k/2),row=Math.floor(idx/6),along=(idx%6-2.5)*27,sx=x+ux*along-uy*side*(92+row*28),sy=y+uy*along+ux*side*(92+row*28);html+=line(x,y,sx,sy,'#568b79')+`<g class="node" data-session="${i},${j},${k}" role="button" tabindex="0" aria-label="Completed session ${k+1}"><circle class="face" cx="${sx}" cy="${sy}" r="13" fill="${k>=thresholds[j]?'#b58b20':'#218653'}" stroke="#80e4ad" stroke-width="2"/><text x="${sx}" y="${sy+4}" text-anchor="middle" fill="white" font-size="12" pointer-events="none">✓</text></g>`}html+=node(x,y,[tiers[j],locked?'🔒 Locked':p+'%',Math.min(n,thresholds[j])+'/'+thresholds[j]],locked?'#35435e':p===100?'#176b48':a[1],p,`class="node" data-tier="${i},${j}" tabindex="0" role="button"`,1);html+='</g>'}html+='</g>'});cam.innerHTML=html;
+// Separate all connectors from foreground nodes, preserving tier animations.
+const ns='http://www.w3.org/2000/svg';
+const wires=document.createElementNS(ns,'g');
+wires.setAttribute('pointer-events','none');
+Array.from(cam.children).forEach(el=>{
+ if(el.tagName.toLowerCase()==='line'){wires.appendChild(el);return;}
+ if(!el.classList.contains('branch'))return;
+ const layer=el.cloneNode(false);layer.removeAttribute('id');layer.dataset.wireBranch=el.id.slice(6);
+ Array.from(el.children).forEach(t=>{const copy=t.cloneNode(false);Array.from(t.children).filter(n=>n.tagName.toLowerCase()==='line').forEach(n=>copy.appendChild(n));layer.appendChild(copy);});
+ wires.appendChild(layer);
+});
+cam.prepend(wires);
+
+function transform(){let s=base.s*zoom;cam.style.transform=`translate(${500+panX-(500-base.x)*s}px,${360+panY-(360-base.y)*s}px) scale(${s})`}function select(i){if(!current())return;selected=i;zoom=1;panX=panY=0;cam.querySelectorAll('.branch').forEach(b=>{const j=Number(b.dataset.wireBranch ?? b.id.slice(6));b.classList.toggle('open',i===j);b.inert=i!==j; b.querySelectorAll('[tabindex]').forEach(n=>n.setAttribute('tabindex',i===j?'0':'-1'))});if(i<0)base={x:0,y:0,s:1.18};else{let a=areas[i],l=Math.hypot(a[2],a[3]),cx=a.x+a[2]/l*300,cy=a.y+a[3]/l*300;base={x:500-cx,y:360-cy,s:.65}}transform();hint.textContent=i<0?'Single-click an expertise area to expand · Double-click to collapse · Drag to pan':areas[i][0]+' · Click a mastery hexagon for sessions · Double-click expertise to collapse · Drag to pan'}
+cam.querySelectorAll('[data-area]').forEach(el=>{let i=+el.dataset.area;el.onclick=()=>{clearTimeout(timer);timer=setTimeout(()=>select(i),280)};el.ondblclick=e=>{e.preventDefault();clearTimeout(timer);select(-1)};el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();select(selected===i?-1:i)}}});function showTier(i,j){if(current())openNodeMo(cpNodes.indexOf(areas[i][5][j]));}
+cam.querySelectorAll('[data-tier]').forEach(el=>{const f=()=>showTier(...el.dataset.tier.split(',').map(Number));el.onclick=f;el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();f();}}});
+cam.querySelectorAll('[data-session]').forEach(el=>{const f=()=>{if(!current())return;const [i,j,k]=el.dataset.session.split(',').map(Number);const n=areas[i][5][j],session=(n.sessions||[]).filter(s=>s.qualifies_for_mastery===true)[k];if(!session)return;setText('m-ni-icon','✓');setText('m-ni-title',session.title);setText('m-ni-body',session.description||'');setHtml('m-ni-prog',`<p>${esc(n.area_of_expertise)} · ${esc(n.mastery_label)}</p><p>${esc(fmtDate(session.scheduled_start))} · ${esc(session.duration_minutes)} minutes</p><p>Verified qualifying attendance · ${k>=thresholds[j]?'Additional accomplishment':'Mastery session'}</p>`);++cpDetailGeneration;openMo('m-node-modal');};el.onclick=f;el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();f();}}});
+root.querySelector('[data-zoom="plus"]').onclick=()=>{zoom=Math.min(2.5,zoom*1.2);transform()};root.querySelector('[data-zoom="minus"]').onclick=()=>{zoom=Math.max(.35,zoom/1.2);transform()};root.querySelector('[data-zoom="reset"]').onclick=()=>{zoom=1;panX=panY=0;transform()};let drag;map.onpointerdown=e=>{if(e.target.closest('.node'))return;drag=[e.clientX,e.clientY,panX,panY];map.setPointerCapture(e.pointerId);cam.classList.add('drag')};map.onpointermove=e=>{if(!drag)return;let r=map.getBoundingClientRect(),factor=Math.max(1000/r.width,720/r.height);panX=drag[2]+(e.clientX-drag[0])*factor;panY=drag[3]+(e.clientY-drag[1])*factor;transform()};map.onpointerup=map.onpointercancel=()=>{drag=null;cam.classList.remove('drag')};select(-1);
+
 }
-function openNodeMo(i) {
-  const n = (md().skill_tree || [])[i]; if (!n) return;
-  const state = n.status === 'COMPLETED' ? 'done' : n.status === 'IN_PROGRESS' ? 'active' : 'locked';
-  setText('m-ni-icon', { done: '✅', active: '🟡', locked: '🔒' }[state]);
-  setText('m-ni-title', n.title);
-  const tier = n.tier ? ` · ${n.tier} tier` : '';
-  setText('m-ni-body', (n.description || 'No description yet.') + '');
-  const prog = document.getElementById('m-ni-prog');
-  const btn = document.getElementById('m-ni-btn');
-  const areaLine = `<div style="font-size:12px;color:var(--t3);margin-bottom:8px;">${esc(areaStyle(n.area).short)}${esc(tier)}${n.required > 1 ? ' · ' + n.required + ' sessions required' : ''}</div>`;
-  if (state === 'done') {
-    prog.innerHTML = areaLine + `<div style="font-size:12px;color:var(--green);font-weight:600;">✅ Completed on ${fmtDate(n.completed_at)}</div>`;
-    btn.textContent = 'View Certificates';
-    btn.onclick = () => { closeMo('m-node-modal'); mShowPage('certificates'); };
-  } else {
-    const p = Math.round(n.progress || 0);
-    const color = state === 'active' ? 'var(--yellow)' : 'var(--red)';
-    prog.innerHTML = areaLine + `<div class="prog"><div class="prog-f" style="width:${p}%;background:${color};"></div></div><div style="font-size:12px;color:var(--t3);margin-top:5px;">${p}% complete${state === 'locked' ? ' · Locked until prerequisites are met' : ''}</div>`;
-    btn.textContent = 'Find Sessions';
-    btn.onclick = () => { closeMo('m-node-modal'); mShowPage('attendance'); };
-  }
+async function openNodeMo(i) {
+  const n=cpNodes[i], context=cpContext, request=++cpDetailGeneration;
+  if (!n || !isCurrentMemberPaymentContext(context)) return;
+  setText('m-ni-icon',''); setText('m-ni-title',n.mastery_label+' · '+n.area_of_expertise);
+  setText('m-ni-body',n.description || ''); setText('m-ni-prog','Loading sessions…');
+
   openMo('m-node-modal');
+  try {
+    const detail=await rpc('member_career_path_session_details',{p_node_id:n.node_id});
+    if (!await verifyMemberPaymentContext(context) || request!==cpDetailGeneration) return;
+    if(detail?.node_id!==n.node_id) throw new Error('Invalid tier response');
+    setHtml('m-ni-prog',`<p><strong>${esc(detail.progress_percentage)}%</strong> · ${esc(detail.remaining_qualifying_sessions)} qualifying sessions remaining</p><p>${detail.is_locked?'Complete the preceding tier before registration.':'At least 80% verified attendance is required per qualifying session.'}</p><p>Additional accomplishments: ${esc(detail.additional_accomplishments)}</p><h4>${detail.status==='COMPLETED'?'Additional sessions':'Available sessions'}</h4><div class="cp-sessions"></div>`);
+    const host=document.querySelector('#m-ni-prog .cp-sessions');
+    for(const s of (detail.sessions || []).filter(s=>s.is_available || s.is_registered && ['Upcoming','Live'].includes(s.session_status))) {
+      const card=document.createElement('div'); card.className='cp-session';
+      card.innerHTML=`<strong>${esc(s.title)}</strong><p>${esc(fmtDate(s.scheduled_start))} · ${esc(fmtTime(s.scheduled_start))}</p><p>${esc(s.speaker_name || 'Speaker to be announced')} · Capacity ${esc(s.capacity)} · ${esc(fmtMoney(s.admission_fee))}</p><p>${esc(s.session_status)}${s.qualifies_for_mastery?' · Mastery credited':''}</p>`;
+      const b=document.createElement('button'); b.className='btn btn-outline btn-sm';
+      b.textContent=s.is_registered?'View registered session':detail.is_locked?'Locked':s.can_request_registration?'View session / Register':'Unavailable';
+      b.disabled=detail.is_locked || (!s.is_registered && !s.can_request_registration);
+      b.onclick=()=>{if(!isCurrentMemberPaymentContext(context))return; if(!(md().upcoming||[]).some(x=>x.session_id===s.session_id)){showToast('View this session in your Session history or refresh your dashboard.','info');return;} closeMo('m-node-modal');openSessionView(s.session_id);};
+      card.append(b);host.append(card);
+    }
+    if(!host.children.length) host.textContent='No sessions available for this tier yet.';
+  } catch(error) { if(request===cpDetailGeneration && isCurrentMemberPaymentContext(context))setText('m-ni-prog','Unable to load sessions. Close and retry.'); }
 }
 
 // ── Attendance page ──
@@ -2714,6 +2755,40 @@ function copyZoomLink(sessionId) {
   showToast('Zoom link copied to clipboard.', 'success', 1800);
 }
 
+// Career Path assignment uses the authenticated admin dashboard catalog.
+function adminCareerCatalog() {
+  const nodes = ad().career_path_nodes;
+  return Array.isArray(nodes) ? nodes : [];
+}
+function renderAdminCareerPreview() {
+  const area = document.getElementById('acs-area').value;
+  const node = adminCareerCatalog().find(n => n.node_id === document.getElementById('acs-node').value && n.area === area);
+  setText('acs-career-preview', node ? `Career Path assignment: ${area} → ${node.mastery_label}` : 'Career Path assignment: Unassigned');
+}
+function refreshAdminCareerTier(selected) {
+  const area = document.getElementById('acs-area');
+  const tier = document.getElementById('acs-node');
+  const existing = (ad().sessions || []).find(s => s.session_id === editingSessionId);
+  const nodes = adminCareerCatalog().filter(n => n.area === area.value);
+  const ready = nodes.length === 3 && ['Entry','Mid','Master'].every(t => nodes.filter(n => n.mastery_tier === t && n.node_id).length === 1);
+  const locked = !!existing && existing.career_path_assignment_editable !== true;
+  const keep = selected ?? tier.value;
+  tier.replaceChildren(new Option('Select mastery tier', ''));
+  for (const t of ['Entry','Mid','Master']) {
+    const n = nodes.find(n => n.mastery_tier === t);
+    if (n) tier.add(new Option(n.mastery_label, n.node_id));
+  }
+  if (existing?.node_id && ![...tier.options].some(o => o.value === existing.node_id) && locked) {
+    tier.add(new Option(existing.mastery_label || 'Assigned tier', existing.node_id));
+  }
+  tier.value = [...tier.options].some(o => o.value === keep) ? keep : '';
+  if (existing && existing.status !== 'Draft') tier.options[0].disabled = !!existing.node_id;
+  area.disabled = locked || !ready;
+  tier.disabled = locked || !ready;
+  setText('acs-career-note', !ready ? 'Career Path configuration unavailable. Reload before changing assignment or publishing.' : locked ? 'Assignment is locked for this session.' : 'Required when publishing; drafts may remain unassigned.');
+  setFieldError('acs-node', '');
+  renderAdminCareerPreview();
+}
 // Create / edit session form (one modal for both)
 function openSessionEditor(sessionId) {
   const s = sessionId ? (ad().sessions || []).find(x => x.session_id === sessionId) : null;
@@ -2725,7 +2800,8 @@ function openSessionEditor(sessionId) {
   v('acs-date', parts?.date); v('acs-time', parts?.time || '14:00'); v('acs-duration', s?.duration ?? 90);
   v('acs-capacity', s?.capacity ?? 200); v('acs-zoom', s?.zoom_join_url); v('acs-fee', s ? Number(s.fee) : 0);
   v('acs-accreditation', s?.accreditation); v('acs-desc', s?.description);
-  const area = document.getElementById('acs-area'); if (area && s?.area) area.value = s.area;
+  const area = document.getElementById('acs-area'); if (area) area.value = s?.area || area.options[0]?.value || '';
+  refreshAdminCareerTier(s?.node_id || '');
   const type = document.getElementById('acs-type'); if (type) type.value = s?.type || 'Webinar';
   const warn = document.getElementById('acs-warning');
   if (s && Number(s.registered) > 0) { warn.style.display = 'block'; warn.textContent = `⚠ ${fmtInt(s.registered)} member(s) are registered. They are not notified automatically — please let them know about changes.`; }
@@ -2861,7 +2937,7 @@ function validateSessionForm(publishing, existing) {
   }
   return errs;
 }
-const SESSION_FIELDS = ['acs-title', 'acs-speaker', 'acs-date', 'acs-time', 'acs-duration', 'acs-capacity', 'acs-fee'];
+const SESSION_FIELDS = ['acs-title', 'acs-speaker', 'acs-date', 'acs-time', 'acs-duration', 'acs-capacity', 'acs-fee', 'acs-node'];
 async function saveSession(status) {
   const g = id => (document.getElementById(id)?.value || '').trim();
   const err = document.getElementById('acs-err');
@@ -2870,6 +2946,15 @@ async function saveSession(status) {
   const existing = editingSessionId ? (ad().sessions || []).find(x => x.session_id === editingSessionId) : null;
   const publishing = status === 'Upcoming' || (status === null && existing && existing.status !== 'Draft');
   const errs = validateSessionForm(publishing, existing);
+  const selectedNode = g('acs-node');
+  const areaNodes = adminCareerCatalog().filter(n => n.area === g('acs-area'));
+  const catalogReady = areaNodes.length === 3 && ['Entry','Mid','Master'].every(t => areaNodes.filter(n => n.mastery_tier === t && n.node_id).length === 1);
+  const requiresAssignment = status === 'Upcoming' || (!existing && status !== 'Draft');
+  const assignmentChanged = !existing || g('acs-area') !== existing.area || selectedNode !== (existing.node_id || '');
+  if (!catalogReady && (requiresAssignment || assignmentChanged)) errs['acs-node'] = 'Career Path configuration unavailable. Reload before saving.';
+  else if ((requiresAssignment || existing?.node_id) && !selectedNode) errs['acs-node'] = 'Select a mastery tier.';
+  else if (selectedNode && (assignmentChanged || requiresAssignment) && !areaNodes.some(n => n.node_id === selectedNode)) errs['acs-node'] = 'Select a mastery tier for this expertise area.';
+  if (existing && assignmentChanged && existing.career_path_assignment_editable !== true) errs['acs-node'] = 'This session assignment cannot be changed.';
   SESSION_FIELDS.forEach(id => setFieldError(id, errs[id] || ''));
   const bad = Object.keys(errs);
   if (bad.length) { document.getElementById(bad[0])?.focus(); return fail(bad.length === 1 ? errs[bad[0]] : 'Please fix the fields marked in red. Nothing was saved.'); }
@@ -2881,6 +2966,7 @@ async function saveSession(status) {
     start, duration: g('acs-duration'), fee: g('acs-fee'), capacity: g('acs-capacity')
   };
   if (status) data.status = status;
+  if (assignmentChanged && catalogReady) data.node_id = selectedNode || null;
   const feeChanged = existing && Number(existing.fee) !== Number(data.fee) && Number(existing.registered) > 0;
   if (feeChanged && !confirm(Number(data.fee) === 0
       ? `Make "${data.title}" free? The ${existing.registered} registered member(s) who haven't paid will no longer owe anything and will get the Zoom link.`
@@ -2906,6 +2992,7 @@ async function publishDraft(sessionId) {
   const s = (ad().sessions || []).find(x => x.session_id === sessionId); if (!s) return;
   // a draft must be complete before members can see it
   const missing = [];
+  if (!adminCareerCatalog().some(n => n.node_id === s.node_id && n.area === s.area)) missing.push('a valid Career Path mastery tier');
   if (!s.speaker || s.speaker === 'To be announced') missing.push('a speaker name');
   if (!s.start) missing.push('a date and time');
   else if (new Date(s.start) <= Date.now()) missing.push('a date in the future');

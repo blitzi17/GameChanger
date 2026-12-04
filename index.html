@@ -388,7 +388,7 @@
           <div class="m-leg">
             <div class="m-li"><div class="m-ld ld-done"></div>Completed</div>
             <div class="m-li"><div class="m-ld ld-act"></div>In Progress</div>
-            <div class="m-li"><div class="m-ld ld-lock"></div>Locked (≥80%)</div>
+            <div class="m-li"><div class="m-ld ld-lock"></div>Locked (prerequisite required)</div>
           </div>
           <div class="card" style="padding:18px;overflow:hidden;">
             <div id="m-skill-tree"></div>
@@ -517,7 +517,7 @@
 <!-- MEMBER MODALS -->
 <div class="mo" id="m-node-modal">
   <div class="modal"><div class="mh"><div style="display:flex;gap:10px;align-items:center;"><span id="m-ni-icon" style="font-size:22px;"></span><div class="mt" id="m-ni-title"></div></div><button class="mc" onclick="closeMo('m-node-modal')">✕</button></div>
-  <div class="mb"><div id="m-ni-body" style="font-size:14px;color:var(--t2);line-height:1.6;"></div><div id="m-ni-prog" style="margin-top:14px;"></div><div style="display:flex;gap:8px;margin-top:18px;"><button class="btn btn-primary btn-sm" id="m-ni-btn">View Details</button><button class="btn btn-ghost btn-sm" onclick="closeMo('m-node-modal')">Close</button></div></div></div>
+  <div class="mb"><div id="m-ni-body" style="font-size:14px;color:var(--t2);line-height:1.6;"></div><div id="m-ni-prog" style="margin-top:14px;"></div><div style="display:flex;gap:8px;margin-top:18px;"><button class="btn btn-ghost btn-sm" onclick="closeMo('m-node-modal')">Close</button></div></div></div>
 </div>
 <div class="mo" id="m-join-modal">
   <div class="modal"><div class="mh"><div class="mt">🎯 Join Session</div><button class="mc" onclick="closeMo('m-join-modal')">✕</button></div>
@@ -850,7 +850,9 @@
   <div class="modal modal-lg"><div class="mh"><div class="mt" id="acs-heading">📅 Create New Session</div><button class="mc" onclick="closeMo('a-create-session')">✕</button></div>
   <div class="mb"><div class="g2">
     <div class="fg2" style="grid-column:1/-1;"><div class="fl2">Session Title</div><input class="fi2" id="acs-title" placeholder="e.g. Advanced HR Analytics Workshop"></div>
-    <div class="fg2"><div class="fl2">Area of Expertise</div><select class="fs2" id="acs-area"></select></div>
+    <div class="fg2"><div class="fl2">Area of Expertise</div><select class="fs2" id="acs-area" onchange="refreshAdminCareerTier('')"></select></div>
+    <div class="fg2"><label class="fl2" for="acs-node">Mastery Tier</label><select class="fs2" id="acs-node" onchange="renderAdminCareerPreview()"></select><div id="acs-career-note" class="acs-career-note"></div></div>
+    <div class="acs-career-preview" id="acs-career-preview" aria-live="polite" style="grid-column:1/-1;"></div>
     <div class="fg2"><div class="fl2">Session Type</div><select class="fs2" id="acs-type"><option>Webinar</option><option>Workshop</option><option>Seminar</option></select></div>
     <div class="fg2"><div class="fl2">Speaker Name</div><input class="fi2" id="acs-speaker" placeholder="e.g. Dr. Ana Reyes"></div>
     <div class="fg2"><div class="fl2">Speaker Title</div><input class="fi2" id="acs-speaker-title" placeholder="e.g. HR Analytics Specialist"></div>
