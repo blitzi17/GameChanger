@@ -937,14 +937,95 @@ async function saveNewPassword() {
 let registrationInProgress = false;
 
 const registrationPolicies = {
-  terms: {
-    title: 'Terms and Conditions',
-    content: 'By registering for GameChanger, you agree to provide accurate information, use the platform responsibly, respect other members, and follow the guidelines for training sessions, attendance, payments, and certificate issuance.'
+  "terms": {
+    "title": "Terms and Conditions",
+    "sections": [
+      {
+        "heading": "1. Purpose and Scope",
+        "text": "GameChanger is a training and professional development platform for HR Calabarzon. It supports member account management, training sessions, registration, attendance monitoring, payments, Career Path progression, and certificate issuance. These terms govern the responsible use of the platform."
+      },
+      {
+        "heading": "2. Account Registration and Responsibilities",
+        "text": "Members must provide accurate and current personal and professional information during registration. Members are responsible for protecting their login credentials and must not share their accounts or impersonate another person. Suspected unauthorized account activity should be reported to the platform administrator."
+      },
+      {
+        "heading": "3. Acceptable Use",
+        "text": "Users must respect other members, administrators, and training facilitators. Unauthorized access, fraudulent transactions, manipulation of attendance records, misuse of certificates, harassment, and attempts to bypass platform restrictions are prohibited."
+      },
+      {
+        "heading": "4. Training Registration and Participation",
+        "text": "Training participation is subject to session availability, registration requirements, capacity limits, schedules, and applicable eligibility conditions. Members are responsible for reviewing session details before registering and following the instructions provided by training organizers."
+      },
+      {
+        "heading": "5. Payments and Transaction Verification",
+        "text": "Certain training sessions may require an admission fee. Payments processed through HitPay are subject to transaction verification. A pending or unsuccessful payment does not establish confirmed paid registration. Members should review payment details before proceeding. Cancellation and refund concerns must be referred to the authorized organizer under the applicable session and payment policies."
+      },
+      {
+        "heading": "6. Attendance and Career Path Progression",
+        "text": "Career Path progression is based on qualifying verified attendance and applicable training requirements. Payment or registration alone does not establish attendance or mastery. Members must satisfy the required attendance threshold and complete the necessary sessions within each expertise area to unlock succeeding mastery tiers."
+      },
+      {
+        "heading": "7. Certificate Eligibility and Issuance",
+        "text": "Certificates are subject to verified attendance, registration eligibility, and applicable completion requirements. Members must not alter, misrepresent, or misuse issued certificates. Certificate availability depends on the applicable issuance and verification process."
+      },
+      {
+        "heading": "8. Account Restrictions and Administration",
+        "text": "Authorized administrators may manage account status and platform access according to organizational policies. Accounts may be restricted, suspended, or archived when appropriate. Administrative access is governed by assigned roles and permissions."
+      },
+      {
+        "heading": "9. Platform Availability and Changes",
+        "text": "GameChanger may experience maintenance, technical interruptions, or limitations involving external service providers. Training schedules, features, and policies may be updated when necessary. Users should review applicable notices and current policies."
+      },
+      {
+        "heading": "10. Questions and Support",
+        "text": "Questions concerning accounts, training sessions, payments, attendance, Career Path progression, certificates, or these terms should be directed to the authorized HR Calabarzon platform administrator or designated organizational representative."
+      }
+    ]
   },
-
-  privacy: {
-    title: 'Data Privacy Policy',
-    content: 'GameChanger collects personal and professional information for account management, training registration, attendance tracking, payment records, and certificate issuance. This information is intended for authorized platform operations. Members may contact the platform administrator regarding their personal information and privacy concerns.'
+  "privacy": {
+    "title": "Data Privacy Policy",
+    "sections": [
+      {
+        "heading": "1. Purpose and Scope",
+        "text": "This policy describes how personal information may be processed through GameChanger to support HR Calabarzon training and professional development activities. It is intended to promote transparency and responsible handling of personal information in accordance with applicable Philippine privacy requirements."
+      },
+      {
+        "heading": "2. Information Collected",
+        "text": "The platform processes information provided during registration and profile management, including names, email addresses, contact information, province, company, department, position, and assigned expertise. Account identifiers, authentication information, registration records, attendance records, payment references, Career Path progress, and certificate records may also be processed."
+      },
+      {
+        "heading": "3. Purposes of Processing",
+        "text": "Information is processed to establish and manage accounts, authenticate users, administer training sessions, verify registration and payment eligibility, monitor attendance, calculate Career Path progression, issue certificates, support authorized reporting, and maintain platform operations."
+      },
+      {
+        "heading": "4. Payment Information",
+        "text": "For paid training sessions, GameChanger uses HitPay to facilitate payment processing. Relevant transaction references, amounts, payment statuses, and verification records may be maintained for registration and administrative purposes. Payment information submitted directly to the payment provider is subject to that provider's applicable privacy and security practices."
+      },
+      {
+        "heading": "5. Zoom and Attendance Information",
+        "text": "Training sessions may use Zoom. Information associated with meeting participation, participant identity, attendance duration, and session completion may be processed to verify attendance and determine eligibility for Career Path progression and certificates. Zoom services are also subject to their applicable privacy policies."
+      },
+      {
+        "heading": "6. Career Path and Certificate Records",
+        "text": "Verified training participation may contribute to Career Path progression within the relevant expertise area. Completion and certificate records may be maintained to support professional development, certificate issuance, verification, and authorized administrative reporting."
+      },
+      {
+        "heading": "7. Access and Service Providers",
+        "text": "Personal information may be accessed by authorized personnel according to their assigned responsibilities and permissions. GameChanger uses service providers such as Supabase, Vercel, HitPay, and Zoom for applicable platform operations. Information may be processed by these providers as necessary to deliver their respective services."
+      },
+      {
+        "heading": "8. Data Protection and Retention",
+        "text": "The platform uses authentication and role-based access controls to help restrict unauthorized access. No electronic system can guarantee absolute security. Personal information should be retained only as necessary for legitimate operational purposes and applicable obligations, subject to approved organizational retention and disposal policies."
+      },
+      {
+        "heading": "9. Data Subject Rights",
+        "text": "Subject to applicable requirements and limitations under the Philippine Data Privacy Act of 2012 (Republic Act No. 10173), individuals may have rights to be informed, access their personal information, request correction, object to certain processing, request erasure or blocking where applicable, exercise data portability, seek damages, and lodge a complaint with the National Privacy Commission."
+      },
+      {
+        "heading": "10. Privacy Inquiries and Policy Updates",
+        "text": "Members may direct privacy inquiries, correction requests, and concerns regarding personal information to the authorized platform administrator or designated organizational privacy representative. This policy may be updated to reflect changes in platform operations, organizational requirements, or applicable law."
+      }
+    ]
   }
 };
 
@@ -987,12 +1068,29 @@ function openRegistrationPolicy(type) {
   document.getElementById('r-policy-title').textContent =
     policy.title;
 
-  document.getElementById('r-policy-content').textContent =
-    policy.content;
+  const content = document.getElementById('r-policy-content');
+
+  content.replaceChildren();
+
+  policy.sections.forEach(section => {
+    const article = document.createElement('section');
+    article.className = 'registration-policy-section';
+
+    const heading = document.createElement('h3');
+    heading.textContent = section.heading;
+
+    const paragraph = document.createElement('p');
+    paragraph.textContent = section.text;
+
+    article.append(heading, paragraph);
+    content.appendChild(article);
+  });
 
   const dialog = document.getElementById('r-policy-dialog');
 
   if (!dialog.open) dialog.showModal();
+
+  content.scrollTop = 0;
 }
 
 function closeRegistrationPolicy() {

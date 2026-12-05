@@ -220,17 +220,22 @@
       </div>
 
       <div class="registration-policy-content"
-           id="r-policy-content"></div>
+           id="r-policy-content"
+           tabindex="0"
+           role="region"
+           aria-label="Policy text"></div>
 
-      <p class="registration-policy-note">
-        Prototype policy — subject to final review and approval.
-      </p>
+      <div class="registration-policy-footer">
+        <p class="registration-policy-note">
+          Prototype policy — subject to final organizational review and approval.
+        </p>
 
-      <button type="button"
-              class="login-btn-base login-btn-member"
-              onclick="closeRegistrationPolicy()">
-        Close
-      </button>
+        <button type="button"
+                class="login-btn-base login-btn-member"
+                onclick="closeRegistrationPolicy()">
+          Close
+        </button>
+      </div>
 
     </dialog>
 
