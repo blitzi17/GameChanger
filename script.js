@@ -1424,6 +1424,15 @@ function sessionsNeededFor80(attended, missed) {
   return Math.max(n, 0);
 }
 
+// Display Career Path-derived mastery consistently.
+function masteryDisplay(level) {
+  return {
+    Entry: 'Entry',
+    Mid: 'Intermediate',
+    Master: 'Mastery'
+  }[level] || '—';
+}
+
 function renderMemberHome() {
   const d = md(), st = d.stats || {}, me = d.me || {};
   const attended = Number(st.attended || 0), missed = Number(st.missed || 0);
@@ -1457,7 +1466,7 @@ function renderMemberHome() {
   const active = nodes.filter(n => n.status === 'IN_PROGRESS');
   const areasWithNodes = [...new Set(nodes.map(n => n.area))];
   const activeAreas = new Set([...done, ...active].map(n => n.area));
-  setText('m-cp-level', (me.mastery_level || '—').toUpperCase());
+  setText('m-cp-level', masteryDisplay(me.mastery_level).toUpperCase());
   setText('m-cp-tracks', nodes.length ? `${activeAreas.size} of ${areasWithNodes.length} tracks active` : 'No tracks yet');
   const preview = [...done.slice(0, 1), ...active.slice(0, 1), ...nodes.filter(n => n.status === 'LOCKED').slice(0, 3)].slice(0, 3);
   setHtml('m-cp-list', preview.length ? preview.map(n => {
@@ -1497,7 +1506,7 @@ function renderMemberHome() {
 
   // stat row
   setText('m-st-attended', memberData ? fmtInt(attended) : '—');
-  setText('m-st-level', me.mastery_level ? '🏅 ' + me.mastery_level : '—');
+  setText('m-st-level', me.mastery_level ? '🏅 ' + masteryDisplay(me.mastery_level) : '—');
   setText('m-st-certs', memberData ? fmtInt(st.certificates) : '—');
   const rk = st.province_rank;
   setText('m-st-rank', rk && rk.rank ? '#' + rk.rank : '—');
@@ -1914,7 +1923,7 @@ function renderMemberProfile() {
   const d = md(), me = d.me || {}, st = d.stats || {};
   const attended = Number(st.attended || 0), missed = Number(st.missed || 0);
   const rate = attended + missed > 0 ? Number(st.rate || 0) : null;
-  setText('m-prof-level', me.mastery_level ? `${me.mastery_level} Level` : '—');
+  setText('m-prof-level', masteryDisplay(me.mastery_level));
   setText('m-prof-att', fmtPct(rate));
   const bar = document.getElementById('m-prof-att-bar'); if (bar) bar.style.width = (rate || 0) + '%';
   setText('m-prof-sessions', memberData ? fmtInt(attended) : '—');
@@ -2499,6 +2508,14 @@ function fillAdminSelects() {
   };
   fill('a-mem-province', d.provinces || [], 'All Provinces');
   fill('a-mem-level', ['Entry', 'Mid', 'Master'], 'All Levels');
+
+  // Keep internal mastery values while displaying Career Path labels.
+  Array.from(document.getElementById('a-mem-level').options)
+    .forEach(option => {
+      if (option.value) {
+        option.textContent = masteryDisplay(option.value);
+      }
+    });
   fill('acs-area', d.areas || [], null);
   fill('a-sess-area', d.areas || [], 'All Areas');
   fillReportSelects();
@@ -2574,7 +2591,7 @@ function renderMembersTable() {
       <td style="color:var(--t3);font-size:12px;">${esc(m.member_id || '—')}</td>
       <td>${esc(m.province || '—')}</td>
       <td>${m.expertise ? areaBadge(m.expertise) : '—'}</td>
-      <td><span class="badge ${levelBadge[m.level] || 'bg-gr'}">${esc(m.level)}</span></td>
+      <td><span class="badge ${levelBadge[m.level] || 'bg-gr'}">${esc(masteryDisplay(m.level))}</span></td>
       <td>${rate == null ? '<span style="font-size:12px;color:var(--t3);">No data</span>' : `<div style="display:flex;align-items:center;gap:7px;"><div class="prog" style="width:55px;"><div class="prog-f" style="width:${rate}%;background:${rate >= 80 ? 'var(--green)' : rate >= 70 ? 'var(--red)' : 'var(--yellow)'};"></div></div><span style="font-size:12px;">${rate}%</span></div>`}</td>
       <td>${fmtInt(m.certificates)}</td>
       <td><span class="badge ${m.archived ? 'bg-gr' : m.status === 'Active' ? 'bg-g' : m.status === 'Suspended' ? 'bg-r' : 'bg-y'}">${m.archived ? '🗄 Archived' : esc(m.status)}</span></td>
@@ -2596,7 +2613,7 @@ function handleViewMember(userId) {
   setHtml('a-md-body', [
     ['Account type', { member: 'Member', admin: 'Admin', super_admin: 'Super Admin' }[m.role] || 'Member'],
     ['Member ID', m.member_id], ['Email', m.email + (m.email_confirmed ? ' ✓' : ' (not confirmed)')], ['Province', m.province],
-    ['Phone', m.phone], ['Company', m.company], ['Department', m.department], ['Position', m.position], ['Expertise', m.expertise], ['Level', m.level],
+    ['Phone', m.phone], ['Company', m.company], ['Department', m.department], ['Position', m.position], ['Expertise', m.expertise], ['Level', masteryDisplay(m.level)],
     ['Status', m.archived ? `Archived ${fmtDate(m.archived_at)}` : m.status],
     ['Sessions', `${fmtInt(att.registered)} registered · ${fmtInt(att.attended)} attended`], ['Certificates', fmtInt(m.certificates)],
     ['Registered', fmtDate(m.registered_at)], ['Last sign-in', m.last_sign_in ? `${fmtDate(m.last_sign_in)} ${fmtTime(m.last_sign_in)}` : 'Never']
@@ -3849,8 +3866,8 @@ function renderAdminProfile() {
   [['fullname', me.full_name], ['email', me.email], ['phone', me.phone], ['province', me.province], ['company', me.company],
    ['department', me.department], ['position', me.position]].forEach(([k, v]) => setText('a-prof-' + k, v || '—'));
   setHtml('a-prof-perms', me.is_super
-    ? '✅ View all members and admins<br>✅ Edit area of expertise, mastery level and account status<br>✅ Change account type (Member / Admin / Super Admin)<br>✅ Archive and restore accounts<br>✅ Manage sessions, attendance, certificates and payments'
-    : '✅ View members<br>✅ Edit a member\'s area of expertise, mastery level and account status<br>✅ Archive members<br>✅ Manage sessions, attendance, certificates and payments<br>🔒 Restoring archived accounts is for super admins. Personal details are changed by each member from their own profile.');
+    ? '✅ View all members and admins<br>✅ Edit area of expertise and account status<br>✅ Change account type (Member / Admin / Super Admin)<br>✅ Archive and restore accounts<br>✅ Manage sessions, attendance, certificates and payments'
+    : '✅ View members<br>✅ Edit a member\'s area of expertise and account status<br>✅ Archive members<br>✅ Manage sessions, attendance, certificates and payments<br>🔒 Restoring archived accounts is for super admins. Personal details are changed by each member from their own profile.');
 }
 async function sendMyPasswordReset() {
   const email = adminMe?.email || loggedInUser?.email;
@@ -4584,13 +4601,13 @@ function peekRows(rows) {
 }
 const NAV_PEEK = {
   // ── member
-  'mn-profile': () => { const me = md().me || {}; return { icon: '👤', title: 'My Profile', body: peekRows([['Name', me.full_name || loggedInUser?.name || '—'], ['Member ID', loggedInUser?.id || '—'], ['Level', me.mastery_level || '—'], ['Province', me.province || '—']]) }; },
+  'mn-profile': () => { const me = md().me || {}; return { icon: '👤', title: 'My Profile', body: peekRows([['Name', me.full_name || loggedInUser?.name || '—'], ['Member ID', loggedInUser?.id || '—'], ['Level', masteryDisplay(me.mastery_level)], ['Province', me.province || '—']]) }; },
   'mn-home': () => { const st = md().stats || {}, n = memberNextSession(); const has = Number(st.attended || 0) + Number(st.missed || 0) > 0;
     return { icon: '🏠', title: 'Analytical Dashboard', body: peekRows([['Attendance', has ? st.rate + '%' : '—', has && st.rate >= 80 ? 'ok' : ''], ['Certificates', fmtInt(st.certificates)], ['Province rank', st.province_rank?.rank ? '#' + st.province_rank.rank : '—']]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)}</div>` : '') }; },
   'mn-attendance': () => { const d = md(), st = d.stats || {}, n = memberNextSession(), nodes = d.skill_tree || [];
     return { icon: '📅', title: 'Session', body: peekRows([['Upcoming sessions', fmtInt((d.upcoming || []).length)], ['Registered', fmtInt((d.upcoming || []).filter(s => s.is_registered).length)], ['Attended / missed', `${fmtInt(st.attended)} / ${fmtInt(st.missed)}`]]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)} ${fmtTime(n.start)}</div>` : '<div class="pk-note">No upcoming sessions yet.</div>') }; },
   'mn-career': () => { const d = md(), nodes = d.skill_tree || [], act = nodes.filter(x => x.status === 'IN_PROGRESS');
-    return { icon: '🗺', title: 'Career Path', body: nodes.length ? peekRows([['Mastery level', d.me?.mastery_level || '—'], ['Completed', `${nodes.filter(x => x.status === 'COMPLETED').length} of ${nodes.length}`, 'ok'], ['In progress', fmtInt(act.length)], ['Locked', fmtInt(nodes.filter(x => x.status === 'LOCKED').length)]]) + (act[0] ? `<div class="pk-note">Working on: ${esc(act[0].title)} · ${Math.round(act[0].progress)}%</div>` : '') : '<div class="pk-note">Your career path will appear here once it is set up.</div>' }; },
+    return { icon: '🗺', title: 'Career Path', body: nodes.length ? peekRows([['Mastery level', masteryDisplay(d.me?.mastery_level)], ['Completed', `${nodes.filter(x => x.status === 'COMPLETED').length} of ${nodes.length}`, 'ok'], ['In progress', fmtInt(act.length)], ['Locked', fmtInt(nodes.filter(x => x.status === 'LOCKED').length)]]) + (act[0] ? `<div class="pk-note">Working on: ${esc(act[0].title)} · ${Math.round(act[0].progress)}%</div>` : '') : '<div class="pk-note">Your career path will appear here once it is set up.</div>' }; },
   'mn-payments': () => {
     const tx = mp().transactions || [];
 
@@ -5106,7 +5123,7 @@ document.addEventListener('mousemove', e => {
 
 // ════════════════════════════════════════════════
 // EDIT MEMBER — admins & super admins may change ONLY:
-//   area of expertise · mastery level · account status
+//   area of expertise · account status
 // (admin_update_member_fields() in 10_member_edit.sql)
 // ════════════════════════════════════════════════
 let editMemberId = null;
@@ -5121,7 +5138,6 @@ function openEditMember(userId) {
   const sel = document.getElementById('aem-expertise');
   sel.innerHTML = '<option value="">— Not set —</option>' + (ad().areas || []).map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
   sel.value = m.expertise && (ad().areas || []).includes(m.expertise) ? m.expertise : '';
-  document.getElementById('aem-level').value = m.level || 'Entry';
   document.getElementById('aem-status').value = ['Active', 'Inactive', 'Suspended'].includes(m.status) ? m.status : 'Active';
   // Account type: super admins only
   document.getElementById('aem-role-wrap').style.display = isSuperAdmin() ? '' : 'none';
@@ -5144,7 +5160,7 @@ function onEditRoleChange() {
 }
 async function saveEditMember() {
   const m = membersSource().find(x => x.user_id === editMemberId); if (!m) return;
-  const exp = document.getElementById('aem-expertise').value, lvl = document.getElementById('aem-level').value, st = document.getElementById('aem-status').value;
+  const exp = document.getElementById('aem-expertise').value, st = document.getElementById('aem-status').value;
   const role = isSuperAdmin() ? document.getElementById('aem-role').value : (m.role || 'member');
   const roleChanged = role !== (m.role || 'member');
   if (roleChanged && !confirm(`Change ${m.full_name || m.email} from ${ROLE_NAME[m.role || 'member']} to ${ROLE_NAME[role]}?`)) return;
@@ -5152,7 +5168,7 @@ async function saveEditMember() {
   try {
     let newId = null;
     if (roleChanged) newId = await rpc('admin_set_account_type', { p_user: editMemberId, p_role: role });
-    await rpc('admin_update_member_fields', { p_user: editMemberId, p_expertise: exp || null, p_level: lvl, p_status: st });
+    await rpc('admin_update_member_fields', { p_user: editMemberId, p_expertise: exp || null, p_level: null, p_status: st });
     closeMo('a-edit-member');
     if (roleChanged) showToast(`${m.full_name || m.email} is now ${role === 'admin' ? 'an' : 'a'} ${ROLE_NAME[role]}${newId ? ` — ID ${newId}` : ''}.${role !== 'member' && (m.role || 'member') === 'member' ? ' They sign in with that Admin ID.' : ''}`, 'success', 7000);
     else showToast(`${m.full_name || m.email} was updated.`, 'success');
@@ -5332,7 +5348,7 @@ function handleExport(what) {
   } else if (what === 'member CSV') {
     file = `members-${today}.csv`;
     headers = ['Member ID', 'Name', 'Email', 'Province', 'Expertise', 'Company', 'Position', 'Level', 'Status', 'Attendance %', 'Certificates', 'Registered'];
-    rows = filteredMembers().map(m => [m.member_id, m.full_name, m.email, m.province, m.expertise, m.company, m.position, m.level, m.status, m.attendance?.rate ?? '', m.certificates, fmtDate(m.registered_at)]);
+    rows = filteredMembers().map(m => [m.member_id, m.full_name, m.email, m.province, m.expertise, m.company, m.position, masteryDisplay(m.level), m.status, m.attendance?.rate ?? '', m.certificates, fmtDate(m.registered_at)]);
   } else if (what === 'payments Excel') {
     if (!ownsAdminPaymentRecords()) {
       showToast('Payment records are unavailable.', 'error');
@@ -5478,7 +5494,13 @@ function memberBotReply(ml) {
   }
   if (/attendance|level|mid|progress/.test(ml)) {
     const a = Number(st.attended || 0), m = Number(st.missed || 0);
-    if (!a && !m) return `You're at **${d.me?.mastery_level || 'Entry'}** level. You have no completed sessions yet — attend a session to start building your attendance rate. 🚀`;
+    if (!a && !m) {
+      const level = masteryDisplay(d.me?.mastery_level);
+      const summary = level === '—'
+        ? 'Your mastery level is not available yet.'
+        : `Your current Career Path level is **${level}**.`;
+      return `${summary} You have no completed sessions yet — attend a session to start building your attendance rate. 🚀`;
+    }
     const need = sessionsNeededFor80(a, m);
     return `Your attendance is **${st.rate}%** (${a} attended, ${m} missed). ${need ? `Attend **${need} more** session${need === 1 ? '' : 's'} to reach the 80% goal. 🎯` : "You're above the 80% goal! 🎉"}`;
   }

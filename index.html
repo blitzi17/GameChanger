@@ -884,9 +884,16 @@
       <select class="fs2" id="aem-role" onchange="onEditRoleChange()"><option value="member">Member</option><option value="admin">Admin</option><option value="super_admin">Super Admin</option></select>
       <div class="mf-hint" id="aem-role-hint"></div></div>
     <div class="fg2"><div class="fl2">Area of Expertise</div><select class="fs2" id="aem-expertise"><option value="">— Not set —</option></select></div>
-    <div class="g2">
-      <div class="fg2"><div class="fl2">Mastery Level</div><select class="fs2" id="aem-level"><option>Entry</option><option>Mid</option><option>Master</option></select></div>
-      <div class="fg2"><div class="fl2">Account Status</div><select class="fs2" id="aem-status"><option>Active</option><option>Inactive</option><option>Suspended</option></select></div>
+    <div class="fg2">
+      <div class="fl2">Account Status</div>
+      <select class="fs2" id="aem-status">
+        <option>Active</option>
+        <option>Inactive</option>
+        <option>Suspended</option>
+      </select>
+    </div>
+    <div style="font-size:11px;color:var(--t3);margin:8px 0 12px;line-height:1.5;">
+      Mastery levels are earned through Career Path progression and cannot be manually assigned.
     </div>
     <div id="aem-err" style="display:none;background:var(--red-l);border-radius:var(--r2);padding:10px 13px;font-size:12px;color:var(--red-d);"></div>
   </div>
