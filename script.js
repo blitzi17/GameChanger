@@ -428,6 +428,12 @@ function invalidateCareerPathState() {
 function invalidateMemberPaymentState() {
   invalidateCareerPathState();
 
+  if (
+    typeof closeEcmCertificate === 'function' &&
+    typeof ecmDetailsState !== 'undefined'
+  ) {
+    closeEcmCertificate();
+  }
   memberPaymentAuthGeneration =
     (memberPaymentAuthGeneration || 0) + 1;
 
@@ -1306,6 +1312,11 @@ function mShowPage(p) {
   document.getElementById('mp-'+p).classList.add('active');
   const n=document.getElementById('mn-'+p); if(n) n.classList.add('active');
   if (p === 'career') renderSkillTree();
+
+  if (p === 'certificates') {
+    renderMemberCerts();
+    void refreshEcmClaims();
+  }
   const t={home:'Analytical Dashboard',attendance:'Session',career:'Career Path',payments:'Payment Records',certificates:'E-Certificate',profile:'My Profile'};
   document.getElementById('m-page-title').textContent = t[p]||p;
   window.scrollTo(0,0);
@@ -1341,6 +1352,7 @@ function aSwitchTab(btn, panelId) {
 function openMo(id){ document.getElementById(id).classList.add('open'); }
 function closeMo(id){ document.getElementById(id).classList.remove('open'); }
 document.addEventListener('click', e => {
+  if(e.target.id === 'a-cert-detail') { cancelEcmTemplateUpload(); return; }
   if(e.target.classList.contains('mo')) e.target.classList.remove('open');
   if(e.target.id==='m-cert-detail') e.target.classList.remove('open');
 });
@@ -1427,6 +1439,25 @@ let aMembersPage = 1;
 const MEMBERS_PER_PAGE = 20;
 let editingSessionId = null;
 let openCertificate = null;
+
+const ecmDetailsState = {
+  revision: 0,
+  context: null,
+  certificateId: null,
+  ready: false,
+  busy: false,
+};
+
+const ecmClaimState = {
+  context: null,
+  revision: 0,
+  rows: [],
+  loading: false,
+  claiming: false,
+  ready: false,
+  message: '',
+  messageType: 'info',
+};
 let adminMe = null;          // result of admin_whoami()   (06_member_management.sql)
 let adminMembers = null;     // result of admin_members()  (06_member_management.sql)
 let archiveTargetId = null;
@@ -1504,6 +1535,7 @@ function renderMemberAll() {
   renderMemberAttendance();
   renderMemberCerts();
   renderMemberProfile();
+  void refreshEcmClaims();
   startCountdown();
   setupMemberBot();
   updateMemberBadges();
@@ -1724,7 +1756,7 @@ function fillMemberFilters() {
   if (sel && sel.options.length <= 1) {
     (md().areas || []).forEach(a => sel.add(new Option(areaStyle(a).short, a)));
   }
-  const certs = md().certificates || [];
+  const certs = ecmClaimedCertificates();
   const ySel = document.getElementById('m-cert-year');
   if (ySel) {
     const keep = ySel.value;
@@ -1946,9 +1978,9 @@ function renderMemberAttendance() {
     if (h.session_status === 'Cancelled') { icon = '<div class="m-hst" style="background:var(--bg);color:var(--t3);">–</div>'; action = '<span class="badge bg-gr">Session cancelled</span>'; }
     else if (h.attendance_status === 'ATTENDED') {
       icon = '<div class="m-hst hs-done">✓</div>';
-      action = h.certificate_id ? `<button class="btn btn-outline btn-sm" onclick="openMCert('${esc(h.certificate_id)}')">View Cert</button>` : '<span class="badge bg-y">Certificate pending</span>';
+      action = ecmMemberHistoryAction(h);
     }
-    else if (h.attendance_status === 'INCOMPLETE') action = '<span class="miss-b">Below 80% Threshold</span>';
+    else if (h.attendance_status === 'INCOMPLETE') action = '<span class="miss-b" title="Certificate locked. Complete required session criteria first.">Locked - Below 80% Threshold</span>';
     else if (h.attendance_status === 'ABSENT') action = '<span class="miss-b">Absent</span>';
     else { icon = '<div class="m-hst" style="background:var(--yellow-l);color:#B45309;">…</div>'; action = '<span class="badge bg-y">Awaiting attendance sync</span>'; }
     return `<div class="m-hitem">${icon}<div class="m-hi"><h4>${esc(h.title)}</h4><p>${fmtDate(h.start)} · ${esc(a.short)} · ${esc(h.duration)} min${pct}</p></div><div class="m-ha">${action}</div></div>`;
@@ -1962,7 +1994,7 @@ function renderMemberCerts() {
   const y = document.getElementById('m-cert-year')?.value || '';
   const acc = document.getElementById('m-cert-acc')?.value || '';
   const q = (document.getElementById('m-cert-search')?.value || '').trim().toLowerCase();
-  const all = md().certificates || [];
+  const all = ecmClaimedCertificates();
   const list = all.filter(c => (!y || String(new Date(c.issued_at).getFullYear()) === y)
     && (!acc || c.accreditation === acc) && (!q || String(c.title).toLowerCase().includes(q)));
   grid.innerHTML = list.length ? list.map(c => {
@@ -1978,42 +2010,555 @@ function renderMemberCerts() {
         <div class="vbadge">${c.status === 'ISSUED' ? '✅ Verified' : '⏳ Being prepared'}</div>
       </div>
     </div>`;
-  }).join('') : `<div style="grid-column:1/-1;">${emptyState('🏆', all.length ? 'No certificates match your filters.' : 'No certificates yet. Attend at least 80% of a session to earn one.')}</div>`;
+  }).join('') : `<div style="grid-column:1/-1;">${emptyState('🏆', all.length ? 'No certificates match your filters.' : 'No claimed certificates yet. Claim an available certificate above.')}</div>`;
 }
-function openMCert(id) {
-  const c = (md().certificates || []).find(x => x.certificate_id === id);
-  if (!c) { showToast('Certificate not found.', 'error'); return; }
-  openCertificate = c;
+function setEcmDetailsMessage(message = '', error = false) {
+  const element = document.getElementById(
+    'ecm-member-action-message'
+  );
+
+  element.textContent = message;
+  element.hidden = !message;
+  element.style.color = error
+    ? 'var(--red-d)'
+    : 'var(--t2)';
+}
+
+function ecmDetailsCurrent(revision) {
+  return revision === ecmDetailsState.revision &&
+    ecmClaimContextCurrent(ecmDetailsState.context) &&
+    document.getElementById('m-cert-detail')
+      .classList.contains('open');
+}
+
+function updateEcmDetailsActions() {
+  const enabled =
+    ecmDetailsCurrent(ecmDetailsState.revision) &&
+    ecmDetailsState.ready &&
+    !ecmDetailsState.busy &&
+    !!openCertificate;
+
+  for (const id of [
+    'ecm-member-download',
+    'ecm-member-share',
+    'ecm-member-copy',
+  ]) {
+    document.getElementById(id).disabled = !enabled;
+  }
+}
+
+function clearEcmCertificateDetails() {
+  openCertificate = null;
+
+  for (const id of [
+    'm-cd-seal',
+    'm-cd-title',
+    'm-cd-meta',
+    'm-cd-date',
+    'm-cd-acc',
+    'm-cd-code',
+    'm-cd-name',
+    'm-cd-issued-to',
+    'm-cd-status',
+  ]) {
+    setText(id, '');
+  }
+
+  document.getElementById('m-cd-prev')
+    .style.background = '#174785';
+}
+
+function closeEcmCertificate() {
+  ecmDetailsState.revision++;
+  ecmDetailsState.context = null;
+  ecmDetailsState.certificateId = null;
+  ecmDetailsState.ready = false;
+  ecmDetailsState.busy = false;
+
+  clearEcmCertificateDetails();
+
+  setEcmDetailsMessage();
+
+  document.getElementById('m-cert-detail')
+    .classList.remove('open');
+
+  updateEcmDetailsActions();
+}
+
+function validEcmDetails(c, id) {
+  return !!c &&
+    c.certificate_id === id &&
+    c.status === 'ISSUED' &&
+    c.verified === true &&
+    !!c.released_at &&
+    !!c.claimed_at &&
+    typeof c.title === 'string' &&
+    c.title.trim().length > 0 &&
+    typeof c.member_name === 'string' &&
+    c.member_name.trim().length > 0 &&
+    typeof c.code === 'string' &&
+    /^GC-[0-9A-F]{32}$/.test(c.code) &&
+    Number.isFinite(new Date(c.issued_at).getTime());
+}
+
+function renderEcmCertificateDetails(c) {
   const a = areaStyle(c.area);
-  document.getElementById('m-cd-prev').style.background = a.grad;
+
+  document.getElementById('m-cd-prev')
+    .style.background = a.grad;
+
   setText('m-cd-seal', a.seal);
   setText('m-cd-title', c.title);
   setText('m-cd-meta', c.title);
   setText('m-cd-date', fmtDateLong(c.issued_at));
-  setText('m-cd-acc', c.accreditation || '—');
-  setText('m-cd-code', c.code || '—');
-  setText('m-cd-name', loggedInUser?.name || '');
-  setText('m-cd-issued-to', loggedInUser?.name || '');
-  setText('m-cd-status', c.status === 'ISSUED' ? '✅ Verified' : '⏳ Being prepared');
-  document.getElementById('m-cert-detail').classList.add('open');
+  setText('m-cd-acc', c.accreditation || '\u2014');
+  setText('m-cd-code', c.code);
+  setText('m-cd-name', c.member_name);
+  setText('m-cd-issued-to', c.member_name);
+  setText('m-cd-status', '\u2705 Verified');
 }
-async function handleDownloadCert(path) {
-  path = path || openCertificate?.pdf;
-  if (!path) { showToast('No PDF is attached to this certificate yet.', 'info'); return; }
-  if (/^https?:\/\//.test(path)) { window.open(path, '_blank', 'noopener'); return; }
-  const key = path.replace(/^certificates\//, '');
-  const { data, error } = await sb.storage.from('certificates').createSignedUrl(key, 120);
-  if (error || !data?.signedUrl) { showToast("This certificate's PDF hasn't been generated yet.", 'info', 4500); return; }
-  window.open(data.signedUrl, '_blank', 'noopener');
+
+async function openMCert(id) {
+  const context = captureMemberPaymentContext();
+
+  if (
+    !context ||
+    !ecmClaimContextCurrent(context) ||
+    !ecmClaimedCertificates().some(
+      c => c.certificate_id === id
+    )
+  ) {
+    showToast('Certificate not found.', 'error');
+    return;
+  }
+
+  closeEcmCertificate();
+
+  const revision = ++ecmDetailsState.revision;
+
+  ecmDetailsState.context = context;
+  ecmDetailsState.certificateId = id;
+  ecmDetailsState.ready = false;
+  ecmDetailsState.busy = true;
+
+  document.getElementById('m-cert-detail')
+    .classList.add('open');
+
+  setEcmDetailsMessage('Retrieving certificate details...');
+  updateEcmDetailsActions();
+
+  try {
+    if (
+      !await verifyMemberPaymentContext(context) ||
+      !ecmDetailsCurrent(revision)
+    ) {
+      return;
+    }
+
+    const c = await rpc(
+      'member_certificate_details',
+      { p_certificate: id }
+    );
+
+    if (
+      !ecmDetailsCurrent(revision) ||
+      !await verifyMemberPaymentContext(context) ||
+      !ecmDetailsCurrent(revision)
+    ) {
+      return;
+    }
+
+    if (!validEcmDetails(c, id)) {
+      throw new Error('Invalid certificate details.');
+    }
+
+    openCertificate = c;
+
+    renderEcmCertificateDetails(c);
+
+    ecmDetailsState.ready = true;
+
+    setEcmDetailsMessage();
+
+  } catch {
+    if (!ecmDetailsCurrent(revision)) return;
+
+    clearEcmCertificateDetails();
+
+    ecmDetailsState.ready = false;
+
+    setEcmDetailsMessage(
+      'Unable to retrieve certificate details. Close and reopen the certificate to try again.',
+      true
+    );
+
+  } finally {
+    if (ecmDetailsCurrent(revision)) {
+      ecmDetailsState.busy = false;
+      updateEcmDetailsActions();
+    }
+  }
 }
+async function handleDownloadCert(certificateId) {
+  const owner = loggedInUser;
+  const ownerId = owner?.uid;
+  const current = () => currentRole === 'admin' &&
+    loggedInUser === owner && loggedInUser?.uid === ownerId;
+  if (!ownerId || !current()) {
+    showToast('Administrator access required.', 'error');
+    return;
+  }
+  if (typeof certificateId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(certificateId)) {
+    showToast('Certificate PDF is unavailable.', 'info');
+    return;
+  }
+  const row = (ad().registrations || []).find(r =>
+    r.certificate_id === certificateId && r.cert_status === 'ISSUED');
+  if (!row) {
+    showToast('Certificate PDF is unavailable.', 'info');
+    return;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  try {
+    const { data, error } = await sb.auth.getSession();
+    const session = data?.session;
+    if (error || !session?.access_token ||
+        session.user?.id !== ownerId || !current()) return;
+    const response = await fetch(
+      new URL(SUPABASE_URL).origin + '/functions/v1/admin-certificate-download',
+      {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_ANON_KEY.trim(),
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ certificate_id: certificateId }),
+        cache: 'no-store', credentials: 'omit', redirect: 'error',
+        signal: controller.signal,
+      }
+    );
+    if (!current()) return;
+    if (!response.ok || response.headers.get('Content-Type')
+        ?.split(';')[0].trim().toLowerCase() !== 'application/pdf') {
+      throw new Error('Certificate PDF unavailable.');
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const filename = /^attachment; filename="(GameChanger-GC-[0-9A-F]{32}\.pdf)"$/.exec(disposition)?.[1];
+    if (!filename) throw new Error('Invalid certificate filename.');
+    const blob = await response.blob();
+    if (blob.size < 6 || blob.size > 20 * 1024 * 1024 ||
+        await blob.slice(0, 5).text() !== '%PDF-') {
+      throw new Error('Invalid certificate PDF.');
+    }
+    const finalSession = await sb.auth.getSession();
+    if (finalSession.error || finalSession.data?.session?.user?.id !== ownerId || !current()) return;
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    try {
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      showToast('Certificate PDF download started.', 'success');
+    } finally {
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    }
+  } catch {
+    if (current()) showToast('Unable to download the certificate PDF. Please try again.', 'error');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+function getEcmActionSelection() {
+  const revision = ecmDetailsState.revision;
+
+  if (
+    !ecmDetailsCurrent(revision) ||
+    !ecmDetailsState.ready ||
+    ecmDetailsState.busy ||
+    !validEcmDetails(
+      openCertificate,
+      ecmDetailsState.certificateId
+    )
+  ) {
+    return null;
+  }
+
+  return {
+    revision,
+    context: ecmDetailsState.context,
+    certificate: openCertificate,
+  };
+}
+
+function buildEcmVerificationUrl(certificate) {
+  const url = new URL('verify.html', APP_URL);
+
+  url.searchParams.set('code', certificate.code);
+
+  return url.toString();
+}
+
+async function downloadEcmCertificate() {
+  const selection = getEcmActionSelection();
+
+  if (!selection) return;
+
+  const {
+    revision,
+    context,
+    certificate,
+  } = selection;
+
+  ecmDetailsState.busy = true;
+  updateEcmDetailsActions();
+
+  setEcmDetailsMessage('Retrieving original certificate PDF...');
+
+  const controller = new AbortController();
+
+  const timeout = setTimeout(
+    () => controller.abort(),
+    60000
+  );
+
+  try {
+    if (
+      !await verifyMemberPaymentContext(context) ||
+      !ecmDetailsCurrent(revision)
+    ) {
+      return;
+    }
+
+    const { data, error } = await sb.auth.getSession();
+
+    const session = data?.session;
+
+    if (
+      error ||
+      !session?.access_token ||
+      session.user.id !== context.userId ||
+      !ecmDetailsCurrent(revision)
+    ) {
+      throw new Error('Please sign in again.');
+    }
+
+    const endpoint =
+      new URL(SUPABASE_URL).origin +
+      '/functions/v1/certificate-download';
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY.trim(),
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        certificate_id: certificate.certificate_id,
+      }),
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: controller.signal,
+    });
+
+    if (!ecmDetailsCurrent(revision)) return;
+
+    if (!response.ok) {
+      let result = null;
+
+      try {
+        result = await response.json();
+      } catch {
+        // Do not expose raw server responses.
+      }
+
+      if (result?.code === 'certificate_locked') {
+        throw new Error(
+          'Certificate locked. Complete required session criteria first.'
+        );
+      }
+
+      throw new Error('Unable to download certificate.');
+    }
+
+    if (
+      response.headers.get('Content-Type')
+        ?.split(';')[0].trim().toLowerCase() !==
+        'application/pdf'
+    ) {
+      throw new Error('Unexpected document format.');
+    }
+
+    const blob = await response.blob();
+
+    if (
+      blob.size < 6 ||
+      blob.size > 20 * 1024 * 1024 ||
+      await blob.slice(0, 5).text() !== '%PDF-'
+    ) {
+      throw new Error('Invalid certificate PDF.');
+    }
+
+    if (
+      !ecmDetailsCurrent(revision) ||
+      !await verifyMemberPaymentContext(context) ||
+      !ecmDetailsCurrent(revision)
+    ) {
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(blob);
+
+    const link = document.createElement('a');
+
+    link.href = objectUrl;
+
+    link.download =
+      `GameChanger-${certificate.code}.pdf`;
+
+    try {
+      document.body.appendChild(link);
+      link.click();
+
+    } finally {
+      link.remove();
+
+      setTimeout(
+        () => URL.revokeObjectURL(objectUrl),
+        30000
+      );
+    }
+
+    setEcmDetailsMessage(
+      'Certificate download started.'
+    );
+
+    showToast('Certificate download started.', 'success');
+
+  } catch (error) {
+    if (!ecmDetailsCurrent(revision)) return;
+
+    const message = error?.message ===
+      'Certificate locked. Complete required session criteria first.'
+      ? error.message
+      : 'Unable to download the certificate. Please try again.';
+
+    setEcmDetailsMessage(message, true);
+
+    showToast(message, 'error');
+
+  } finally {
+    clearTimeout(timeout);
+
+    if (ecmDetailsCurrent(revision)) {
+      ecmDetailsState.busy = false;
+      updateEcmDetailsActions();
+    }
+  }
+}
+
 function handleShareLinkedIn() {
-  const c = openCertificate; if (!c) return;
-  const d = new Date(c.issued_at);
-  const url = 'https://www.linkedin.com/profile/add?' + new URLSearchParams({
-    startTask: 'CERTIFICATION_NAME', name: c.title, organizationName: 'HR Calabarzon',
-    issueYear: d.getFullYear(), issueMonth: d.getMonth() + 1, certId: c.code || ''
-  });
-  window.open(url, '_blank', 'noopener');
+  const selection = getEcmActionSelection();
+
+  if (!selection) return;
+
+  const c = selection.certificate;
+
+  const dateParts = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'numeric',
+    timeZone: 'Asia/Manila',
+  }).formatToParts(new Date(c.issued_at));
+
+  const year = dateParts.find(
+    part => part.type === 'year'
+  ).value;
+
+  const month = dateParts.find(
+    part => part.type === 'month'
+  ).value;
+
+  const url = new URL(
+    'https://www.linkedin.com/profile/add'
+  );
+
+  url.search = new URLSearchParams({
+    startTask: 'CERTIFICATION_NAME',
+    name: c.title,
+    organizationName: 'HR Calabarzon',
+    issueYear: year,
+    issueMonth: month,
+    certId: c.code,
+    certUrl: buildEcmVerificationUrl(c),
+  }).toString();
+
+  // Browser-controlled handoff only.
+  // Do not claim publication success.
+
+  window.open(
+    url.toString(),
+    '_blank',
+    'noopener,noreferrer'
+  );
+
+  setEcmDetailsMessage(
+    'LinkedIn credential details prepared. Complete the action on LinkedIn.'
+  );
+}
+
+async function copyEcmVerificationLink() {
+  const selection = getEcmActionSelection();
+
+  if (!selection) return;
+
+  const {
+    revision,
+    certificate,
+  } = selection;
+
+  ecmDetailsState.busy = true;
+  updateEcmDetailsActions();
+
+  try {
+    if (
+      !navigator.clipboard ||
+      !window.isSecureContext
+    ) {
+      throw new Error('Clipboard unavailable.');
+    }
+
+    const link = buildEcmVerificationUrl(certificate);
+
+    await navigator.clipboard.writeText(link);
+
+    if (!ecmDetailsCurrent(revision)) return;
+
+    setEcmDetailsMessage(
+      'Verification link copied.'
+    );
+
+    showToast('Verification link copied.', 'success');
+
+  } catch {
+    if (!ecmDetailsCurrent(revision)) return;
+
+    setEcmDetailsMessage(
+      'Unable to copy the verification link. Please try again.',
+      true
+    );
+
+  } finally {
+    if (ecmDetailsCurrent(revision)) {
+      ecmDetailsState.busy = false;
+      updateEcmDetailsActions();
+    }
+  }
 }
 
 // ── Profile ──
@@ -3224,7 +3769,7 @@ async function aSyncAttendance() {
       box.innerHTML = `<div style="font-family:var(--font-h);font-size:13px;font-weight:700;color:var(--green);margin-bottom:7px;">✅ Attendance synced — ${esc(s?.title)}</div>
         <div style="font-size:13px;color:var(--t2);display:flex;flex-direction:column;gap:3px;"><div>👥 <strong>Zoom report rows:</strong> ${fmtInt(r.attendees)}</div><div>✅ <strong>Approved attendance:</strong> ${fmtInt(r.qualified)} member(s)</div><div>❌ <strong>Incomplete / absent:</strong> ${fmtInt(r.below)} member(s)</div>${Number(r.pending_review) ? `<div>Pending review: ${fmtInt(r.pending_review)}</div>` : ''}${Number(r.unmatched) ? `<div>❔ <strong>Zoom rows not matched to an account:</strong> ${fmtInt(r.unmatched)}</div>` : ''}${zoomNote ? `<div style="color:#B45309;">ℹ ${zoomNote}</div>` : ''}</div>
         ${attendanceLogHtml(log)}
-        <div style="margin-top:11px;display:flex;gap:7px;">${Number(r.needs_certs) ? `<button class="btn btn-green btn-sm" onclick="handleGenerateCertificates('${esc(id)}')">Check &amp; Generate Certificates</button>` : ''}${dismiss}</div>`;
+        <div style="margin-top:11px;display:flex;gap:7px;">${Number(r.needs_certs) ? `<button class="btn btn-green btn-sm" onclick="handleGenerateCertificates('${esc(id)}')">Review Attendance &amp; Release Certificates</button>` : ''}${dismiss}</div>`;
       logAdminAction('Synced Zoom attendance', s?.title, r);
     }
     box.classList.add('show');
@@ -3237,23 +3782,28 @@ async function aSyncAttendance() {
   }
 }
 async function handleGenerateCertificates(sessionId) {
-  const s = (ad().sessions || []).find(x => x.session_id === sessionId);
-  try {
-    const n = await rpc('admin_generate_certificates', { p_session: sessionId });
-    logAdminAction('Generated certificates', s?.title, { count: n, session_id: sessionId });
-    showToast(n ? `🎉 ${n} certificate${n === 1 ? '' : 's'} created.` : 'No new eligible certificates found. Review attendance evidence if needed.', 'success', 4000);
-    document.getElementById('a-sync-res').classList.remove('show');
-    await loadAdminData();
-  } catch (e) { showToast(friendlyAuthError(e), 'error', 5000); }
+  if (ecmReleaseState.releasing || ecmTemplateState.uploading) {
+    showToast('A certificate operation is currently in progress.', 'info');
+    return;
+  }
+
+  if (currentRole !== 'admin' || !loggedInUser?.uid) {
+    showToast('Administrator access required.', 'error');
+    return;
+  }
+
+  document.getElementById('a-sync-res')?.classList.remove('show');
+
+  openCertTemplate(sessionId);
 }
 function renderAdminCertificates() {
   const d = ad(), filter = document.getElementById('a-cert-filter')?.value || '';
-  const sessions = (d.sessions || []).filter(s => Number(s.registered) > 0 && s.status !== 'Draft' && (!filter || s.session_id === filter));
-  setHtml('a-cert-minis', sessions.length ? sessions.slice(0, 8).map(s => {
+  const sessions = (d.sessions || []).filter(s => s.status !== 'Draft' && (!filter || s.session_id === filter));
+  setHtml('a-cert-minis', sessions.length ? sessions.map(s => {
     const a = areaStyle(s.area);
     const has = Number(s.certs) > 0;
-    return `<div class="cert-mini" style="background:${has ? a.grad : 'linear-gradient(135deg,#B71C1C,#E53935)'};" onclick="${has ? `openCertTemplate('${esc(s.session_id)}')` : `handlePendingCert('${esc(s.session_id)}')`}"><div class="cmi"><div style="font-size:18px;margin-bottom:3px;">${has ? a.seal : '⏳'}</div><div class="cmit">${esc(s.title)}</div><div style="font-size:10px;opacity:.7;margin-top:2px;">${has ? fmtInt(s.certs) + (Number(s.certs) === 1 ? ' certificate created' : ' certificates created') : (Number(s.log_count) ? 'Attendance records available' : 'Awaiting Sync')}</div></div></div>`;
-  }).join('') : `<div style="grid-column:1/-1;">${emptyState('🏆', 'No sessions with registrations yet.')}</div>`);
+    return `<div class="cert-mini" style="background:${has ? a.grad : 'linear-gradient(135deg,#B71C1C,#E53935)'};" onclick="openCertTemplate('${esc(s.session_id)}')"><div class="cmi"><div style="font-size:18px;margin-bottom:3px;">${has ? a.seal : '⏳'}</div><div class="cmit">${esc(s.title)}</div><div style="font-size:10px;opacity:.7;margin-top:2px;">${has ? fmtInt(s.certs) + (Number(s.certs) === 1 ? ' certificate created' : ' certificates created') : (Number(s.log_count) ? 'Attendance records available' : 'Awaiting Sync')}</div></div></div>`;
+  }).join('') : `<div style="grid-column:1/-1;">${emptyState('🏆', 'No available training sessions.')}</div>`);
 
   const regs = (d.registrations || []).filter(r => !filter || r.session_id === filter);
   setHtml('a-cert-tbody', regs.length ? regs.map(r => {
@@ -3262,17 +3812,21 @@ function renderAdminCertificates() {
     let cert, actions;
     if (r.certificate_id) {
       cert = r.cert_status === 'ISSUED' ? '<span class="badge bg-g">✓ Issued</span>' : r.cert_status === 'FAILED' ? '<span class="badge bg-r">✗ Failed</span>' : '<span class="badge bg-y">⏳ Pending</span>';
-      actions = `<div style="display:flex;gap:4px;"><button class="btn btn-xs btn-ghost" onclick="handleDownloadCert('${esc(r.cert_pdf)}')">⬇ PDF</button><button class="btn btn-xs btn-ghost" onclick="handleResendCert('${esc(r.registration_id)}')">Resend</button></div>`;
+      const pdfAction = r.cert_status === 'ISSUED' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(r.certificate_id || ''))
+        ? `<button class="btn btn-xs btn-ghost" onclick="handleDownloadCert('${r.certificate_id}')">⬇ PDF</button>`
+        : '<button class="btn btn-xs btn-ghost" disabled>⬇ PDF</button>';
+      actions = `<div style="display:flex;gap:4px;">${pdfAction}<button class="btn btn-xs btn-ghost" onclick="handleResendCert('${esc(r.registration_id)}')">Resend</button></div>`;
     } else if (r.attendance_status === 'ATTENDED') {
       cert = '<span class="badge bg-y">Not generated</span>';
-      actions = `<button class="btn btn-xs btn-green" onclick="handleGenerateCertificates('${esc(r.session_id)}')">Generate</button> <button class="btn btn-xs btn-ghost" onclick="handleOverrideCert('${esc(r.registration_id)}')">Review / Override</button>`;
+      actions = `<button class="btn btn-xs btn-green" onclick="handleGenerateCertificates('${esc(r.session_id)}')">Review Release</button> <button class="btn btn-xs btn-ghost" onclick="handleOverrideCert('${esc(r.registration_id)}')">Review Attendance</button>`;
     } else if (r.attendance_status === 'INCOMPLETE' || r.attendance_status === 'ABSENT') {
       cert = '<span class="badge bg-r">✗ Not Qualified</span>';
-      actions = `<button class="btn btn-xs btn-ghost" onclick="handleOverrideCert('${esc(r.registration_id)}')">Override</button>`;
+      actions = `<button class="btn btn-xs btn-ghost" onclick="handleOverrideCert('${esc(r.registration_id)}')">Review Attendance</button>`;
     } else {
       cert = '<span class="badge bg-gr">Pending review / sync</span>';
       const session = (d.sessions || []).find(s => s.session_id === r.session_id);
-      actions = session?.status === 'Completed' ? `<button class="btn btn-xs btn-ghost" onclick="handleOverrideCert('${esc(r.registration_id)}')">Review / Override</button>` : '—';
+      actions = session?.status === 'Completed' ? `<button class="btn btn-xs btn-ghost" onclick="handleOverrideCert('${esc(r.registration_id)}')">Review Attendance</button>` : '—';
     }
     return `<tr><td class="nc">${esc(r.member || r.email || '—')}</td><td>${esc(r.session)}</td><td>${attBadge}</td><td>${cert}</td><td>${r.email_sent_at ? '<span class="badge bg-g">✓ Sent</span>' : '—'}</td><td>${actions}</td></tr>`;
   }).join('') : emptyRow(6, 'No attendance records yet. They appear after a session starts and members have registered.'));
@@ -3291,6 +3845,11 @@ function renderCertMonitor() {
   }).join('') : emptyState('📊', 'No finished sessions yet.'));
 }
 function openCertTemplate(sessionId) {
+  if (ecmTemplateState.uploading || ecmReleaseState.releasing) return;
+  if (currentRole !== 'admin' || !loggedInUser?.uid) {
+    showToast('Administrator access required.', 'error');
+    return;
+  }
   const s = (ad().sessions || []).find(x => x.session_id === sessionId); if (!s) return;
   document.getElementById('a-cd-preview').style.background = areaStyle(s.area).grad;
   setText('a-cd-title', s.title);
@@ -3299,6 +3858,8 @@ function openCertTemplate(sessionId) {
   setText('a-cd-date', fmtDate(s.start));
   setText('a-cd-acc', s.accreditation || '—');
   openMo('a-cert-detail');
+  void initializeEcmRelease(sessionId);
+  void initializeEcmTemplate(sessionId);
 }
 function handlePendingCert(sessionId) {
   const s = (ad().sessions || []).find(x => x.session_id === sessionId);
@@ -3306,15 +3867,13 @@ function handlePendingCert(sessionId) {
   aOpenSync(sessionId);
 }
 async function handleOverrideCert(registrationId) {
-  const r = (ad().registrations || []).find(x => x.registration_id === registrationId); if (!r) return;
-  const reason = prompt(`Force-issue a certificate for ${r.member} using manually reviewed evidence instead of automatic attendance verification?\n\nReason (this will be logged):`);
-  if (reason === null) return;
-  if (!reason.trim()) { showToast('Please give a reason for the override.', 'error'); return; }
-  try {
-    await rpc('admin_override_certificate', { p_registration: registrationId, p_reason: reason.trim() });
-    showToast(`Certificate override logged for ${r.member}.`, 'info');
-    await loadAdminData();
-  } catch (e) { showToast(friendlyAuthError(e), 'error', 5000); }
+  const registration = (ad().registrations || []).find(
+    item => item.registration_id === registrationId
+  );
+
+  if (!registration) return;
+
+  openCertTemplate(registration.session_id);
 }
 const EMAIL_NOT_READY = 'Emailing certificates is not set up yet — it needs an email service connected to Supabase (for example an Edge Function).';
 function handleResendCert() { showToast(EMAIL_NOT_READY, 'info', 6000); }
@@ -5672,3 +6231,1321 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('a-date').textContent = todayStr();
 });
 loadPublicStats();
+
+// ECM: Upload templates through the existing certificate modal.
+const ecmTemplateState = {
+  sessionId: '',
+  owner: null,
+  template: null,
+  loading: false,
+  uploading: false,
+  ready: false,
+  revision: 0,
+};
+
+function ecmTemplateElement(name) {
+  return document.getElementById('ecm-template-' + name);
+}
+
+function ecmTemplateIsOpen() {
+  return document.getElementById('a-cert-detail')
+    ?.classList.contains('open') === true;
+}
+
+function ecmTemplateOwnerMatches() {
+  return currentRole === 'admin' &&
+    Boolean(loggedInUser?.uid) &&
+    loggedInUser.uid === ecmTemplateState.owner;
+}
+
+function setEcmTemplateError(message = '') {
+  const element = ecmTemplateElement('error');
+  element.textContent = message;
+  element.hidden = !message;
+}
+
+function updateEcmTemplateControls() {
+  const busy = ecmTemplateState.loading ||
+    ecmTemplateState.uploading ||
+    ecmReleaseState.releasing;
+
+  updateEcmReleaseControls();
+
+  const canEdit = !busy &&
+    ecmTemplateState.ready &&
+    ecmTemplateOwnerMatches();
+
+  for (const field of ['title', 'speaker', 'file']) {
+    ecmTemplateElement(field).disabled = !canEdit;
+  }
+
+  ecmTemplateElement('refresh').disabled =
+    busy || !ecmTemplateState.sessionId;
+
+  ecmTemplateElement('cancel').disabled =
+    ecmTemplateState.uploading;
+
+  ecmTemplateElement('close').disabled =
+    ecmTemplateState.uploading;
+
+  const button = ecmTemplateElement('submit');
+
+  button.disabled = !canEdit;
+
+  button.textContent = ecmTemplateState.uploading
+    ? 'Uploading...'
+    : ecmTemplateState.template
+      ? 'Replace Template'
+      : 'Upload Template';
+}
+
+function showEcmTemplateStatus() {
+  const template = ecmTemplateState.template;
+  const status = ecmTemplateElement('status');
+
+  if (!template) {
+    status.textContent =
+      'No PDF template uploaded for this session.';
+    return;
+  }
+
+  const date = new Date(template.uploaded_at);
+
+  const dateLabel = Number.isNaN(date.getTime())
+    ? 'Date unavailable'
+    : date.toLocaleString();
+
+  status.textContent =
+    'Template uploaded. Title: ' +
+    template.session_title +
+    ' | Speaker: ' +
+    template.speaker_name +
+    ' | Uploaded: ' +
+    dateLabel;
+}
+
+async function initializeEcmTemplate(sessionId) {
+  if (ecmTemplateState.uploading) return;
+
+  ecmTemplateState.sessionId = sessionId;
+  ecmTemplateState.owner = loggedInUser?.uid || null;
+  ecmTemplateState.template = null;
+  ecmTemplateState.ready = false;
+
+  ecmTemplateElement('file').value = '';
+  ecmTemplateElement('title').value = '';
+  ecmTemplateElement('speaker').value = '';
+
+  await refreshEcmTemplate();
+}
+
+async function refreshEcmTemplate() {
+  if (ecmTemplateState.uploading || ecmReleaseState.releasing) return;
+
+  const revision = ++ecmTemplateState.revision;
+  const sessionId = ecmTemplateState.sessionId;
+
+  ecmTemplateState.loading = true;
+  ecmTemplateState.ready = false;
+  ecmTemplateState.template = null;
+
+  setEcmTemplateError();
+
+  ecmTemplateElement('file').value = '';
+
+  ecmTemplateElement('status').textContent =
+    'Checking certificate template...';
+
+  updateEcmTemplateControls();
+
+  try {
+    if (!sessionId || !ecmTemplateOwnerMatches()) {
+      throw new Error('Administrator access required.');
+    }
+
+    const session = (ad().sessions || []).find(
+      item => item.session_id === sessionId
+    );
+
+    if (!session) {
+      throw new Error('Selected session is unavailable.');
+    }
+
+    const { data, error } = await sb.rpc(
+      'admin_certificate_template',
+      { p_session: sessionId }
+    );
+
+    if (revision !== ecmTemplateState.revision ||
+        !ecmTemplateIsOpen()) return;
+
+    if (!ecmTemplateOwnerMatches()) {
+      throw new Error('Administrator session changed.');
+    }
+
+    if (error) {
+      throw new Error(
+        'Unable to retrieve the certificate template.'
+      );
+    }
+
+    if (data && (
+      data.session_id !== sessionId ||
+      typeof data.template_storage_path !== 'string' ||
+      !data.template_storage_path
+    )) {
+      throw new Error('Unexpected template response.');
+    }
+
+    ecmTemplateState.template = data || null;
+
+    ecmTemplateElement('title').value =
+      data?.session_title ?? session.title ?? '';
+
+    ecmTemplateElement('speaker').value =
+      data?.speaker_name ?? session.speaker ??
+      session.speaker_name ?? '';
+
+    ecmTemplateState.ready = true;
+
+    showEcmTemplateStatus();
+
+  } catch (error) {
+    if (revision !== ecmTemplateState.revision) return;
+
+    ecmTemplateState.ready = false;
+
+    ecmTemplateElement('status').textContent =
+      'Template status unavailable. Refresh before uploading.';
+
+    setEcmTemplateError(
+      error.message || 'Unable to retrieve template status.'
+    );
+
+  } finally {
+    if (revision === ecmTemplateState.revision) {
+      ecmTemplateState.loading = false;
+      updateEcmTemplateControls();
+    }
+  }
+}
+
+function cancelEcmTemplateUpload() {
+  if (ecmReleaseState.releasing) {
+    showToast("Certificate release is currently in progress.", "info");
+    return;
+  }
+
+  if (ecmTemplateState.uploading) {
+    showToast('An upload is currently in progress.', 'info');
+    return;
+  }
+
+  ecmTemplateState.revision++;
+  ecmTemplateState.sessionId = '';
+  ecmTemplateState.owner = null;
+  ecmTemplateState.template = null;
+  ecmTemplateState.ready = false;
+  ecmTemplateState.loading = false;
+
+  ecmTemplateElement('file').value = '';
+  ecmTemplateElement('title').value = '';
+  ecmTemplateElement('speaker').value = '';
+
+  setEcmTemplateError();
+
+  updateEcmTemplateControls();
+
+  resetEcmRelease();
+  closeMo('a-cert-detail');
+}
+
+async function submitEcmTemplate() {
+  if (ecmReleaseState.releasing ||
+      ecmTemplateState.uploading ||
+      ecmTemplateState.loading ||
+      !ecmTemplateState.ready ||
+      !ecmTemplateIsOpen()) return;
+
+  setEcmTemplateError();
+
+  if (!ecmTemplateOwnerMatches()) {
+    setEcmTemplateError('Administrator access required.');
+    return;
+  }
+
+  const sessionId = ecmTemplateState.sessionId;
+
+  const title = ecmTemplateElement('title').value.trim();
+  const speaker = ecmTemplateElement('speaker').value.trim();
+
+  const file = ecmTemplateElement('file').files[0];
+
+  if (!sessionId || !title || !speaker) {
+    setEcmTemplateError(
+      'Session title and speaker name are required.'
+    );
+    return;
+  }
+
+  if (!file || !/\.pdf$/i.test(file.name)) {
+    setEcmTemplateError('Please select a PDF file.');
+    return;
+  }
+
+  if (!file.size || file.size > 10 * 1024 * 1024) {
+    setEcmTemplateError(
+      'Select a non-empty PDF no larger than 10 MiB.'
+    );
+    return;
+  }
+
+  const previousPath =
+    ecmTemplateState.template?.template_storage_path || '';
+
+  if (previousPath && !window.confirm(
+    'Replace the existing certificate template?\n\n' +
+    'The current template remains unchanged if the replacement fails.'
+  )) {
+    return;
+  }
+
+  ecmTemplateState.uploading = true;
+
+  updateEcmTemplateControls();
+
+  try {
+    const { data: auth, error: authError } =
+      await sb.auth.getSession();
+
+    if (authError ||
+        auth?.session?.user?.id !== ecmTemplateState.owner ||
+        !ecmTemplateOwnerMatches()) {
+      throw new Error('Please sign in again.');
+    }
+
+    const form = new FormData();
+
+    form.append('session_id', sessionId);
+    form.append('session_title', title);
+    form.append('speaker_name', speaker);
+    form.append('file', file);
+
+    if (previousPath) {
+      form.append('expected_path', previousPath);
+    }
+
+    const { data, error } = await sb.functions.invoke(
+      'certificate-template-upload',
+      { body: form }
+    );
+
+    if (!ecmTemplateOwnerMatches()) {
+      throw new Error(
+        'Administrator session changed. Refresh template status.'
+      );
+    }
+
+    if (error) {
+      let message = 'Certificate template upload failed.';
+
+      if (error.context &&
+          typeof error.context.json === 'function') {
+        try {
+          const response = await error.context.json();
+
+          if (typeof response.error === 'string') {
+            message = response.error;
+          } else if (typeof response.message === 'string') {
+            message = response.message;
+          }
+        } catch {
+          // Preserve generic error message.
+        }
+      }
+
+      throw new Error(message);
+    }
+
+    if (!data?.success ||
+        !data.template ||
+        data.template.session_id !== sessionId ||
+        !data.template.template_storage_path ||
+        data.template.template_storage_path === previousPath) {
+      throw new Error(
+        'Upload outcome could not be verified. Refresh template status.'
+      );
+    }
+
+    ecmTemplateState.template = data.template;
+    ecmTemplateState.ready = true;
+
+    void refreshEcmRelease();
+
+    ecmTemplateElement('title').value =
+      data.template.session_title;
+
+    ecmTemplateElement('speaker').value =
+      data.template.speaker_name;
+
+    ecmTemplateElement('file').value = '';
+
+    showEcmTemplateStatus();
+
+    showToast(
+      previousPath
+        ? 'Certificate template replaced successfully.'
+        : 'Certificate template uploaded successfully.',
+      'success'
+    );
+
+  } catch (error) {
+    // A network failure may happen after a successful commit.
+    // Require a fresh status check before retrying.
+
+    ecmTemplateState.ready = false;
+
+    ecmTemplateElement('status').textContent =
+      'Refresh template status before trying again.';
+
+    setEcmTemplateError(
+      error.message || 'Unable to upload certificate template.'
+    );
+
+    showToast(
+      'Template upload could not be confirmed.',
+      'error'
+    );
+
+  } finally {
+    ecmTemplateState.uploading = false;
+    updateEcmTemplateControls();
+  }
+}
+
+// Manage E-Certificates: administrator release workflow.
+
+const ecmReleaseState = {
+  sessionId: '',
+  owner: null,
+  revision: 0,
+  report: null,
+  selected: new Set(),
+  loading: false,
+  releasing: false,
+};
+
+function ecmReleaseElement(name) {
+  return document.getElementById(`ecm-release-${name}`);
+}
+
+function ecmReleaseOwnerMatches() {
+  return currentRole === 'admin' &&
+    !!loggedInUser?.uid &&
+    loggedInUser.uid === ecmReleaseState.owner;
+}
+
+function ecmReleaseIsCurrent(revision, sessionId, owner) {
+  return revision === ecmReleaseState.revision &&
+    sessionId === ecmReleaseState.sessionId &&
+    owner === ecmReleaseState.owner &&
+    ecmReleaseOwnerMatches() &&
+    ecmTemplateIsOpen();
+}
+
+function setEcmReleaseMessage(message = '', type = 'error') {
+  const element = ecmReleaseElement('message');
+
+  element.hidden = !message;
+  element.textContent = message;
+
+  element.style.background = type === 'success'
+    ? 'var(--green-l)'
+    : 'var(--red-l)';
+
+  element.style.color = type === 'success'
+    ? 'var(--green)'
+    : 'var(--red-d)';
+}
+
+function resetEcmRelease() {
+  if (ecmReleaseState.releasing) return;
+
+  ecmReleaseState.revision++;
+  ecmReleaseState.sessionId = '';
+  ecmReleaseState.owner = null;
+  ecmReleaseState.report = null;
+  ecmReleaseState.selected.clear();
+  ecmReleaseState.loading = false;
+
+  setEcmReleaseMessage();
+  renderEcmRelease();
+}
+
+async function initializeEcmRelease(sessionId) {
+  if (ecmReleaseState.releasing) return;
+
+  resetEcmRelease();
+
+  ecmReleaseState.sessionId = sessionId;
+  ecmReleaseState.owner = loggedInUser?.uid || null;
+
+  await refreshEcmRelease();
+}
+
+function ecmReleaseAvailableRows() {
+  const report = ecmReleaseState.report;
+
+  if (!report ||
+      report.session_status !== 'Completed' ||
+      report.has_attendance !== true ||
+      report.has_template !== true) {
+    return [];
+  }
+
+  return report.attendees.filter(
+    item => item.qualified === true &&
+      item.selectable === true
+  );
+}
+
+function ecmReleaseCanSelect() {
+  return ecmReleaseOwnerMatches() &&
+    ecmTemplateIsOpen() &&
+    ecmTemplateState.sessionId === ecmReleaseState.sessionId &&
+    ecmTemplateState.ready &&
+    !!ecmTemplateState.template &&
+    !ecmTemplateState.loading &&
+    !ecmTemplateState.uploading &&
+    !ecmReleaseState.loading &&
+    !ecmReleaseState.releasing;
+}
+
+function updateEcmReleaseControls() {
+  const submit = ecmReleaseElement('submit');
+  if (!submit) return;
+
+  const available = ecmReleaseAvailableRows();
+  const allowed = new Set(
+    available.map(item => item.registration_id)
+  );
+
+  for (const id of ecmReleaseState.selected) {
+    if (!allowed.has(id)) {
+      ecmReleaseState.selected.delete(id);
+    }
+  }
+
+  const canSelect = ecmReleaseCanSelect();
+
+  const all = ecmReleaseElement('all');
+
+  all.disabled = !canSelect || available.length === 0;
+
+  all.checked = available.length > 0 &&
+    available.every(item =>
+      ecmReleaseState.selected.has(item.registration_id)
+    );
+
+  all.indeterminate =
+    ecmReleaseState.selected.size > 0 && !all.checked;
+
+  const inputs = ecmReleaseElement('attendees')
+    .querySelectorAll('input[data-registration]');
+
+  for (const input of inputs) {
+    input.disabled =
+      !canSelect || !allowed.has(input.dataset.registration);
+
+    input.checked = ecmReleaseState.selected.has(
+      input.dataset.registration
+    );
+  }
+
+  const count = ecmReleaseState.selected.size;
+
+  ecmReleaseElement('selection').textContent =
+    `${count} attendee${count === 1 ? '' : 's'} selected`;
+
+  submit.disabled = !canSelect || count === 0;
+
+  submit.textContent = ecmReleaseState.releasing
+    ? 'Releasing certificates...'
+    : `Release Certificates${count ? ` (${count})` : ''}`;
+
+  ecmReleaseElement('refresh').disabled =
+    ecmReleaseState.loading ||
+    ecmReleaseState.releasing ||
+    ecmTemplateState.uploading ||
+    !ecmReleaseOwnerMatches();
+}
+
+function renderEcmRelease() {
+  const report = ecmReleaseState.report;
+  const body = ecmReleaseElement('attendees');
+
+  body.replaceChildren();
+
+  if (!report) {
+    ecmReleaseElement('summary').replaceChildren();
+
+    ecmReleaseElement('status').textContent =
+      ecmReleaseState.loading
+        ? 'Loading attendance report...'
+        : 'Attendance report unavailable.';
+
+    updateEcmReleaseControls();
+    return;
+  }
+
+  const available = ecmReleaseAvailableRows();
+
+  const issued = report.attendees.filter(
+    item => item.certificate_status === 'ISSUED' &&
+      !!item.released_at
+  ).length;
+
+  const summary = [
+    `Attendees: ${report.attendees.length}`,
+    `Qualified: ${report.qualified_count}`,
+    `Not qualified: ${report.attendees.filter(
+      item => item.qualified !== true
+    ).length}`,
+    `Released: ${issued}`,
+    `Available: ${available.length}`,
+  ];
+
+  ecmReleaseElement('summary').replaceChildren();
+
+  for (const value of summary) {
+    const badge = document.createElement('span');
+    badge.className = 'badge bg-gr';
+    badge.textContent = value;
+    ecmReleaseElement('summary').append(badge);
+  }
+
+  let status;
+
+  if (report.session_status !== 'Completed') {
+    status = 'Certificates may only be released for completed sessions.';
+  } else if (!report.has_template) {
+    status = 'Certificate template unavailable. Upload a template first.';
+  } else if (!report.has_attendance) {
+    status = 'Attendance report unavailable. Complete attendance synchronization first.';
+  } else if (!report.qualified_count) {
+    status = 'No attendees satisfy the certificate eligibility requirements.';
+  } else if (!available.length) {
+    status = 'No qualified attendees are currently available for release.';
+  } else {
+    status = 'Review the attendance report and select qualified attendees.';
+  }
+
+  ecmReleaseElement('status').textContent = status;
+
+  for (const item of report.attendees) {
+    const tr = document.createElement('tr');
+
+    const values = [
+      item.member_name || 'Unknown member',
+      item.attendance_percentage == null
+        ? 'No data'
+        : `${Number(item.attendance_percentage).toFixed(2)}%`,
+    ];
+
+    let label;
+    let badgeClass;
+
+    if (item.released_at &&
+        item.certificate_status === 'ISSUED') {
+      label = item.claimed_at ? 'Claimed' : 'Already released';
+      badgeClass = 'bg-g';
+    } else if (item.qualified !== true) {
+      label = 'Not qualified';
+      badgeClass = 'bg-r';
+    } else if (item.certificate_id) {
+      label = 'Existing certificate record - review required';
+      badgeClass = 'bg-y';
+    } else {
+      label = 'Qualified';
+      badgeClass = 'bg-g';
+    }
+
+    const selectionCell = document.createElement('td');
+    selectionCell.style.padding = '9px';
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.dataset.registration = item.registration_id;
+    checkbox.setAttribute(
+      'aria-label',
+      `Select ${item.member_name || 'attendee'}`
+    );
+
+    checkbox.addEventListener('change', () => {
+      toggleEcmReleaseSelection(
+        item.registration_id,
+        checkbox.checked
+      );
+    });
+
+    selectionCell.append(checkbox);
+    tr.append(selectionCell);
+
+    for (const value of values) {
+      const td = document.createElement('td');
+      td.style.padding = '9px';
+      td.textContent = value;
+      tr.append(td);
+    }
+
+    const statusCell = document.createElement('td');
+    statusCell.style.padding = '9px';
+
+    const badge = document.createElement('span');
+    badge.className = `badge ${badgeClass}`;
+    badge.textContent = label;
+
+    statusCell.append(badge);
+    tr.append(statusCell);
+
+    body.append(tr);
+  }
+
+  updateEcmReleaseControls();
+}
+
+function toggleEcmReleaseSelection(registrationId, checked) {
+  if (!ecmReleaseCanSelect()) return;
+
+  const allowed = ecmReleaseAvailableRows().some(
+    item => item.registration_id === registrationId
+  );
+
+  if (!allowed) return;
+
+  if (checked) {
+    ecmReleaseState.selected.add(registrationId);
+  } else {
+    ecmReleaseState.selected.delete(registrationId);
+  }
+
+  updateEcmReleaseControls();
+}
+
+function selectAllEcmRelease(checked) {
+  if (!ecmReleaseCanSelect()) return;
+
+  ecmReleaseState.selected.clear();
+
+  if (checked) {
+    for (const item of ecmReleaseAvailableRows()) {
+      ecmReleaseState.selected.add(item.registration_id);
+    }
+  }
+
+  updateEcmReleaseControls();
+}
+
+async function refreshEcmRelease(preserveMessage = false) {
+  if (ecmReleaseState.releasing) return;
+
+  const revision = ++ecmReleaseState.revision;
+  const sessionId = ecmReleaseState.sessionId;
+  const owner = ecmReleaseState.owner;
+
+  ecmReleaseState.loading = true;
+  ecmReleaseState.report = null;
+  ecmReleaseState.selected.clear();
+
+  if (!preserveMessage) setEcmReleaseMessage();
+
+  renderEcmRelease();
+
+  try {
+    if (!sessionId || !ecmReleaseOwnerMatches()) {
+      throw new Error('Administrator access required.');
+    }
+
+    const { data, error } = await sb.rpc(
+      'admin_certificate_release_report',
+      { p_session: sessionId }
+    );
+
+    if (!ecmReleaseIsCurrent(revision, sessionId, owner)) {
+      return;
+    }
+
+    if (error) {
+      throw new Error(
+        'Unable to retrieve the completed session attendance report.'
+      );
+    }
+
+    if (!data ||
+        data.session_id !== sessionId ||
+        !Array.isArray(data.attendees)) {
+      throw new Error('Unexpected attendance report response.');
+    }
+
+    ecmReleaseState.report = data;
+
+  } catch (error) {
+    if (ecmReleaseIsCurrent(revision, sessionId, owner)) {
+      setEcmReleaseMessage(
+        error.message || 'Unable to retrieve attendance report.'
+      );
+    }
+  } finally {
+    if (revision === ecmReleaseState.revision) {
+      ecmReleaseState.loading = false;
+
+      if (ecmReleaseIsCurrent(revision, sessionId, owner)) {
+        renderEcmRelease();
+      }
+    }
+  }
+}
+
+async function submitEcmRelease() {
+  if (!ecmReleaseCanSelect()) return;
+
+  const sessionId = ecmReleaseState.sessionId;
+  const owner = ecmReleaseState.owner;
+  const revision = ecmReleaseState.revision;
+
+  const registrations = ecmReleaseAvailableRows()
+    .filter(item =>
+      ecmReleaseState.selected.has(item.registration_id)
+    )
+    .map(item => item.registration_id);
+
+  if (!registrations.length) {
+    setEcmReleaseMessage('Select qualified attendees first.');
+    return;
+  }
+
+  if (!window.confirm(
+    `Release certificates for ${registrations.length} selected attendee(s)?\n\n` +
+    'Certificates will become available for claiming only after the entire batch is successfully released.'
+  )) {
+    return;
+  }
+
+  ecmReleaseState.releasing = true;
+
+  setEcmReleaseMessage();
+  updateEcmTemplateControls();
+
+  let successMessage = '';
+  let failureMessage = '';
+
+  try {
+    const { data: auth, error: authError } =
+      await sb.auth.getSession();
+
+    if (authError ||
+        auth?.session?.user?.id !== owner ||
+        !ecmReleaseIsCurrent(revision, sessionId, owner)) {
+      throw new Error('Administrator session changed. Sign in again.');
+    }
+
+    const { data, error } = await sb.functions.invoke(
+      'certificate-release',
+      {
+        headers: {
+          Authorization: `Bearer ${auth.session.access_token}`
+        },
+        body: {
+          session_id: sessionId,
+          registration_ids: registrations,
+        },
+      }
+    );
+
+    if (!ecmReleaseIsCurrent(revision, sessionId, owner)) {
+      return;
+    }
+
+    if (error) {
+      let message =
+        'Release result could not be confirmed. Review the refreshed report before retrying.';
+
+      try {
+        const response = await error.context?.json();
+
+        if (typeof response?.error === 'string') {
+          message = response.error;
+        }
+      } catch {
+        // Preserve the safe fallback message.
+      }
+
+      throw new Error(message);
+    }
+
+    if (!data ||
+        data.success !== true ||
+        data.session_id !== sessionId ||
+        data.released_count !== registrations.length) {
+      throw new Error(
+        'Release result could not be confirmed. Review the refreshed report before retrying.'
+      );
+    }
+
+    successMessage =
+      `${data.released_count} certificate(s) successfully released and available for claiming.`;
+
+  } catch (error) {
+    failureMessage =
+      error.message ||
+      'Release could not be confirmed. Refresh the attendance report.';
+  } finally {
+    ecmReleaseState.releasing = false;
+
+    if (ecmReleaseIsCurrent(revision, sessionId, owner)) {
+      ecmReleaseState.selected.clear();
+      ecmReleaseState.report = null;
+
+      updateEcmTemplateControls();
+
+      if (successMessage) {
+        setEcmReleaseMessage(successMessage, 'success');
+        showToast(successMessage, 'success', 5000);
+      } else if (failureMessage) {
+        setEcmReleaseMessage(failureMessage);
+      }
+
+      await refreshEcmRelease(true);
+
+      if (successMessage && ecmReleaseOwnerMatches()) {
+        try {
+          await loadAdminData();
+        } catch {
+          showToast(
+            'Certificates released. Refresh the dashboard to update its totals.',
+            'info'
+          );
+        }
+      }
+    }
+  }
+}
+
+// Manage E-Certificates: member claiming lifecycle.
+
+function ecmClaimContextCurrent(context) {
+  return !!context &&
+    currentRole === 'member' &&
+    isCurrentMemberPaymentContext(context);
+}
+
+function ecmClaimedCertificates() {
+  if (currentRole !== 'member' || !loggedInUser?.uid) {
+    return [];
+  }
+
+  return (md().certificates || []).filter(c =>
+    c.status === 'ISSUED' &&
+    !!c.released_at &&
+    !!c.claimed_at &&
+    c.verified === true
+  );
+}
+
+function ecmClaimElement(name) {
+  return document.getElementById(`ecm-claim-${name}`);
+}
+
+function ecmClaimRows() {
+  if (!ecmClaimContextCurrent(ecmClaimState.context)) {
+    return [];
+  }
+
+  return ecmClaimState.rows;
+}
+
+function setEcmClaimMessage(message = '', type = 'info') {
+  ecmClaimState.message = message;
+  ecmClaimState.messageType = type;
+  renderEcmClaims();
+}
+
+function renderEcmClaims() {
+  const list = ecmClaimElement('list');
+  const message = ecmClaimElement('message');
+  const refresh = ecmClaimElement('refresh');
+
+  if (!list || !message || !refresh) return;
+
+  list.replaceChildren();
+
+  const current = ecmClaimContextCurrent(
+    ecmClaimState.context
+  );
+
+  message.hidden = !current || !ecmClaimState.message;
+  message.textContent = current
+    ? ecmClaimState.message
+    : '';
+
+  message.style.background =
+    ecmClaimState.messageType === 'success'
+      ? 'var(--green-l)'
+      : ecmClaimState.messageType === 'error'
+        ? 'var(--red-l)'
+        : 'var(--bg)';
+
+  message.style.color =
+    ecmClaimState.messageType === 'success'
+      ? 'var(--green)'
+      : ecmClaimState.messageType === 'error'
+        ? 'var(--red-d)'
+        : 'var(--t2)';
+
+  const busy = current &&
+    (ecmClaimState.loading || ecmClaimState.claiming);
+
+  refresh.disabled = busy;
+
+  if (!current || ecmClaimState.loading) {
+    list.textContent = 'Loading available certificates...';
+    return;
+  }
+
+  if (!ecmClaimState.ready) {
+    list.textContent =
+      'Certificate availability could not be retrieved. Please refresh.';
+    return;
+  }
+
+  const rows = ecmClaimRows();
+
+  if (!rows.length) {
+    list.innerHTML = emptyState(
+      '🏆',
+      'No released certificates are currently available to claim.'
+    );
+
+    return;
+  }
+
+  for (const certificate of rows) {
+    const card = document.createElement('div');
+
+    card.style.cssText =
+      'border:1px solid var(--border);' +
+      'border-radius:var(--r2);padding:12px;' +
+      'margin-bottom:9px;display:flex;gap:12px;' +
+      'align-items:center;justify-content:space-between;' +
+      'flex-wrap:wrap;';
+
+    const details = document.createElement('div');
+    details.style.flex = '1';
+
+    const title = document.createElement('div');
+    title.style.fontWeight = '700';
+    title.style.fontSize = '13px';
+    title.textContent = certificate.session_title;
+
+    const date = document.createElement('div');
+    date.style.cssText =
+      'font-size:12px;color:var(--t3);margin-top:4px;';
+
+    date.textContent =
+      `Released ${fmtDate(certificate.released_at)}`;
+
+    const status = document.createElement('div');
+    status.className = 'badge bg-g';
+    status.style.marginTop = '6px';
+    status.textContent = 'Available to claim';
+
+    details.append(title, date, status);
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-green btn-sm';
+    button.disabled = busy;
+
+    button.textContent = ecmClaimState.claiming
+      ? 'Processing...'
+      : 'Claim E-Certificate';
+
+    button.addEventListener('click', () => {
+      void submitEcmClaim(certificate.certificate_id);
+    });
+
+    card.append(details, button);
+    list.append(card);
+  }
+}
+
+async function refreshEcmClaims(preserveMessage = false) {
+  const context = captureMemberPaymentContext();
+
+  if (!ecmClaimContextCurrent(context)) return;
+
+  const previousCurrent = ecmClaimContextCurrent(
+    ecmClaimState.context
+  );
+
+  if (previousCurrent && ecmClaimState.claiming) {
+    return;
+  }
+
+  const revision = ++ecmClaimState.revision;
+
+  ecmClaimState.context = context;
+  ecmClaimState.rows = [];
+  ecmClaimState.loading = true;
+  ecmClaimState.claiming = false;
+  ecmClaimState.ready = false;
+
+  if (!preserveMessage || !previousCurrent) {
+    ecmClaimState.message = '';
+    ecmClaimState.messageType = 'info';
+  }
+
+  const isCurrent = () =>
+    revision === ecmClaimState.revision &&
+    ecmClaimContextCurrent(context);
+
+  renderEcmClaims();
+
+  try {
+    if (!await verifyMemberPaymentContext(context) ||
+        !isCurrent()) {
+      return;
+    }
+
+    const result = await rpc(
+      'member_claimable_certificates'
+    );
+
+    if (!isCurrent() ||
+        !await verifyMemberPaymentContext(context) ||
+        !isCurrent()) {
+      return;
+    }
+
+    if (!Array.isArray(result) ||
+        result.some(c =>
+          !c ||
+          typeof c.certificate_id !== 'string' ||
+          typeof c.session_id !== 'string' ||
+          typeof c.session_title !== 'string' ||
+          !c.released_at
+        )) {
+      throw new Error('Unexpected certificate response.');
+    }
+
+    ecmClaimState.rows = result;
+    ecmClaimState.ready = true;
+
+  } catch (error) {
+    if (!isCurrent()) return;
+
+    ecmClaimState.rows = [];
+    ecmClaimState.ready = false;
+    ecmClaimState.message =
+      'Unable to retrieve available certificates. Please refresh.';
+    ecmClaimState.messageType = 'error';
+
+  } finally {
+    if (isCurrent()) {
+      ecmClaimState.loading = false;
+      renderEcmClaims();
+      renderMemberAttendance();
+    }
+  }
+}
+
+function ecmMemberHistoryAction(history) {
+  const claimed = ecmClaimedCertificates().find(c =>
+    c.certificate_id === history.certificate_id
+  );
+
+  if (claimed) {
+    return `<button class="btn btn-outline btn-sm"
+      onclick="openMCert('${esc(claimed.certificate_id)}')">
+      View Certificate
+    </button>`;
+  }
+
+  if (!ecmClaimContextCurrent(ecmClaimState.context) ||
+      !ecmClaimState.ready) {
+    return '<span class="badge bg-gr">Certificate status unavailable</span>';
+  }
+
+  const claimable = ecmClaimRows().find(c =>
+    c.certificate_id === history.certificate_id
+  );
+
+  if (claimable) {
+    return `<button class="btn btn-outline btn-sm"
+      onclick="mShowPage('certificates')">
+      Certificate available
+    </button>`;
+  }
+
+  if (history.certificate_id) {
+    return '<span class="badge bg-y" title="Certificate locked. Complete required session criteria first.">Certificate unavailable</span>';
+  }
+
+  return '<span class="badge bg-y">Awaiting certificate release</span>';
+}
+
+async function submitEcmClaim(certificateId) {
+  const context = ecmClaimState.context;
+
+  if (!ecmClaimContextCurrent(context) ||
+      !ecmClaimState.ready ||
+      ecmClaimState.loading ||
+      ecmClaimState.claiming) {
+    return;
+  }
+
+  const selected = ecmClaimRows().find(c =>
+    c.certificate_id === certificateId
+  );
+
+  if (!selected) {
+    setEcmClaimMessage(
+      'Certificate locked. Complete required session criteria first.',
+      'error'
+    );
+    return;
+  }
+
+  const revision = ++ecmClaimState.revision;
+
+  const isCurrent = () =>
+    revision === ecmClaimState.revision &&
+    ecmClaimContextCurrent(context);
+
+  ecmClaimState.claiming = true;
+  ecmClaimState.message = '';
+
+  renderEcmClaims();
+  renderMemberAttendance();
+
+  let confirmed = false;
+  let resultMessage = '';
+  let resultType = 'error';
+
+  try {
+    if (!await verifyMemberPaymentContext(context) ||
+        !isCurrent()) {
+      return;
+    }
+
+    const result = await rpc(
+      'member_claim_certificate',
+      { p_certificate: certificateId }
+    );
+
+    if (!isCurrent() ||
+        !await verifyMemberPaymentContext(context) ||
+        !isCurrent()) {
+      return;
+    }
+
+    if (!result ||
+        result.certificate_id !== certificateId ||
+        result.verified !== true ||
+        !result.claimed_at) {
+      throw new Error(
+        'Claim result could not be confirmed. Refresh your certificates.'
+      );
+    }
+
+    confirmed = true;
+    resultType = 'success';
+
+    resultMessage = result.already_claimed === true
+      ? 'This certificate has already been claimed.'
+      : 'E-Certificate successfully claimed. It is now in My Claimed Certificates.';
+
+    ecmClaimState.rows = ecmClaimState.rows.filter(c =>
+      c.certificate_id !== certificateId
+    );
+
+    showToast(resultMessage, 'success', 5000);
+
+    await loadMemberData();
+
+    if (!isCurrent()) return;
+
+    const claimed = ecmClaimedCertificates().find(c =>
+      c.certificate_id === certificateId
+    );
+
+    if (claimed) {
+      renderMemberCerts();
+    } else {
+      resultMessage =
+        'Your claim was recorded. Refresh the dashboard to view your certificate.';
+
+      showToast(resultMessage, 'info', 5000);
+    }
+
+  } catch (error) {
+    if (!isCurrent()) return;
+
+    const locked =
+      error?.message ===
+        'Certificate locked. Complete required session criteria first.' ||
+      error?.message === 'Certificate not available.';
+
+    resultMessage = locked
+      ? 'Certificate locked. Complete required session criteria first.'
+      : 'Unable to confirm your claim. Refresh your certificates before trying again.';
+
+    if (confirmed) {
+      resultType = 'info';
+      resultMessage =
+        'Your claim was recorded. Refresh the dashboard to view your certificate.';
+    }
+
+    showToast(
+      resultMessage,
+      confirmed ? 'info' : 'error',
+      5000
+    );
+
+  } finally {
+    if (isCurrent()) {
+      ecmClaimState.claiming = false;
+
+      setEcmClaimMessage(resultMessage, resultType);
+
+      await refreshEcmClaims(true);
+    }
+  }
+}
+
+
+// Manage E-Certificates: invalidate details when overlay closes.
+const ecmCertificateOverlay =
+  document.getElementById('m-cert-detail');
+
+if (ecmCertificateOverlay) {
+  const ecmOverlayObserver = new MutationObserver(() => {
+    if (
+      !ecmCertificateOverlay.classList.contains('open') &&
+      (
+        ecmDetailsState.context ||
+        openCertificate
+      )
+    ) {
+      closeEcmCertificate();
+    }
+  });
+
+  ecmOverlayObserver.observe(
+    ecmCertificateOverlay,
+    {
+      attributes: true,
+      attributeFilter: ['class'],
+    }
+  );
+}

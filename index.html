@@ -347,6 +347,7 @@
 
     <!-- SESSION AND ATTENDANCE -->
     <div id="mp-attendance" class="page">
+
       <div id="ma-sessions">
         <div class="fbar">
           <select class="fs2" style="width:auto;" id="m-hist-area" onchange="renderMemberAttendance()"><option value="">All Areas</option></select>
@@ -468,6 +469,47 @@
 
     <!-- CERTIFICATE -->
     <div id="mp-certificates" class="page">
+      <section class="card cp"
+               id="ecm-claim-panel"
+               style="margin-bottom:16px;">
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div class="ct">Available E-Certificates</div>
+            <div style="font-size:12px;color:var(--t3);margin-top:5px;">
+              Claim certificates released by your administrator.
+            </div>
+          </div>
+
+          <button type="button"
+                  class="btn btn-ghost btn-sm"
+                  id="ecm-claim-refresh"
+                  onclick="refreshEcmClaims()">
+            Refresh Certificates
+          </button>
+        </div>
+
+        <div id="ecm-claim-message"
+             role="status"
+             aria-live="polite"
+             hidden
+             style="padding:10px 12px;border-radius:var(--r2);font-size:12px;margin-top:12px;">
+        </div>
+
+        <div id="ecm-claim-list"
+             aria-live="polite"
+             style="margin-top:12px;">
+          Loading available certificates...
+        </div>
+
+      </section>
+
+      <div style="margin:18px 0 12px;">
+        <div class="ct">My Claimed Certificates</div>
+        <div style="font-size:12px;color:var(--t3);margin-top:5px;">
+          View and manage your claimed and verified certificates.
+        </div>
+      </div>
       <div class="fbar">
         <select class="fs2" style="width:auto;" id="m-cert-year" onchange="renderMemberCerts()"><option value="">All Years</option></select>
         <select class="fs2" style="width:auto;" id="m-cert-acc" onchange="renderMemberCerts()"><option value="">All Accreditations</option></select>
@@ -558,7 +600,7 @@
 <!-- Member cert detail overlay -->
 <div class="m-cdov" id="m-cert-detail">
   <div class="m-cdp">
-    <div class="m-cprev" id="m-cd-prev"><div class="m-cpinner"><div style="font-size:36px;margin-bottom:7px;" id="m-cd-seal">🏆</div><div style="font-size:10px;color:rgba(255,255,255,.65);text-transform:uppercase;letter-spacing:.1em;">Certificate of Completion</div><div class="m-cptit" id="m-cd-title">Title</div><div class="m-cpname">This certifies that</div><div style="font-size:18px;font-weight:800;color:white;margin-top:3px;" id="m-cd-name"></div><div class="m-cqr">QR</div><div style="font-size:10px;color:rgba(255,255,255,.55);">Scan to verify</div></div></div>
+    <div class="m-cprev" id="m-cd-prev"><div class="m-cpinner"><div style="font-size:36px;margin-bottom:7px;" id="m-cd-seal">🏆</div><div style="font-size:10px;color:rgba(255,255,255,.65);text-transform:uppercase;letter-spacing:.1em;">Certificate of Completion</div><div class="m-cptit" id="m-cd-title">Title</div><div class="m-cpname">This certifies that</div><div style="font-size:18px;font-weight:800;color:white;margin-top:3px;" id="m-cd-name"></div><div style="font-size:10px;color:rgba(255,255,255,.75);margin-top:12px;">Certificate details preview</div></div></div>
     <div style="padding:14px 22px;"><span style="background:var(--green-l);color:var(--green);font-size:12px;font-weight:700;padding:4px 12px;border-radius:20px;" id="m-cd-status">✅ Verified</span></div>
     <div style="padding:0 22px 14px;display:flex;flex-direction:column;gap:9px;">
       <div style="display:flex;gap:10px;"><div style="font-size:12px;color:var(--t3);min-width:120px;">Certificate In</div><div style="font-size:13px;font-weight:600;" id="m-cd-meta">Title</div></div>
@@ -567,10 +609,31 @@
       <div style="display:flex;gap:10px;"><div style="font-size:12px;color:var(--t3);min-width:120px;">Accreditation</div><div style="font-size:13px;font-weight:600;" id="m-cd-acc"></div></div>
       <div style="display:flex;gap:10px;"><div style="font-size:12px;color:var(--t3);min-width:120px;">Verification Code</div><div style="font-size:13px;font-weight:600;" id="m-cd-code"></div></div>
     </div>
-    <div style="padding:14px 22px;border-top:1px solid var(--border);display:flex;gap:9px;">
-      <button class="btn btn-primary" onclick="handleDownloadCert()">⬇ Download PDF</button>
-      <button class="btn btn-outline" onclick="handleShareLinkedIn()">🔗 Share LinkedIn</button>
-      <button class="btn btn-ghost" style="margin-left:auto;" onclick="document.getElementById('m-cert-detail').classList.remove('open')">✕ Close</button>
+    <div id="ecm-member-action-message"
+      role="status" aria-live="polite"
+      style="padding:0 22px;font-size:13px;line-height:1.5;"
+      hidden></div>
+    <div style="padding:14px 22px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:9px;">
+      <button class="btn btn-primary"
+        id="ecm-member-download"
+        onclick="downloadEcmCertificate()" disabled>
+        Download E-Certificate
+      </button>
+      <button class="btn btn-outline"
+        id="ecm-member-share"
+        onclick="handleShareLinkedIn()" disabled>
+        Share to LinkedIn
+      </button>
+      <button class="btn btn-outline"
+        id="ecm-member-copy"
+        onclick="copyEcmVerificationLink()" disabled>
+        Copy Verification Link
+      </button>
+      <button class="btn btn-ghost"
+        style="margin-left:auto;"
+        onclick="closeEcmCertificate()">
+        Close
+      </button>
     </div>
   </div>
 </div>
@@ -876,9 +939,188 @@
   <div class="mf" id="acs-footer"></div></div>
 </div>
 <div class="mo" id="a-cert-detail">
-  <div class="modal"><div class="mh"><div class="mt">🏆 Certificate Template</div><button class="mc" onclick="closeMo('a-cert-detail')">✕</button></div>
+  <div class="modal"><div class="mh"><div class="mt">🏆 Certificate Template</div><button class="mc" id="ecm-template-close" onclick="cancelEcmTemplateUpload()">✕</button></div>
   <div class="mb"><div id="a-cd-preview" style="height:185px;background:linear-gradient(135deg,#1565C0,#0D47A1);border-radius:var(--r3);display:flex;align-items:center;justify-content:center;flex-direction:column;color:white;margin-bottom:13px;"><div style="font-size:30px;margin-bottom:7px;">🏆</div><div style="font-size:10px;opacity:.6;text-transform:uppercase;letter-spacing:.1em;">Certificate of Completion</div><div style="font-family:var(--font-h);font-size:17px;font-weight:700;margin-top:5px;text-align:center;padding:0 12px;" id="a-cd-title">—</div><div style="font-size:12px;opacity:.75;margin-top:3px;" id="a-cd-sub">HR Calabarzon</div><div style="width:46px;height:46px;background:white;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#999;margin-top:9px;">QR</div></div><div style="display:flex;gap:9px;flex-wrap:wrap;font-size:12px;"><span><span style="color:var(--t3);">Issued:</span> <span id="a-cd-issued">—</span></span><span><span style="color:var(--t3);">Session:</span> <span id="a-cd-date">—</span></span><span><span style="color:var(--t3);">Accreditation:</span> <span id="a-cd-acc">—</span></span></div></div>
-  <div class="mf"><button class="btn btn-ghost" onclick="handleDownloadAllZip()">⬇ Download All</button><button class="btn btn-red" onclick="handleBulkSend()">📧 Send to Members</button></div></div>
+
+<div class="mb" style="padding-top:0;">
+    <div style="border-top:1px solid var(--border);padding-top:14px;">
+
+      <div class="ct" style="margin-bottom:10px;">
+        Upload Certificate Template
+      </div>
+
+      <div id="ecm-template-status"
+           role="status"
+           aria-live="polite"
+           style="background:var(--bg);padding:11px 12px;border-radius:var(--r2);font-size:12px;line-height:1.6;margin-bottom:12px;">
+        Checking template status...
+      </div>
+
+      <form id="ecm-template-form"
+            onsubmit="event.preventDefault();submitEcmTemplate()">
+
+        <div class="fg2">
+          <label class="fl2" for="ecm-template-title">
+            Session Title *
+          </label>
+          <input class="fi2"
+                 id="ecm-template-title"
+                 type="text"
+                 required
+                 disabled>
+        </div>
+
+        <div class="fg2">
+          <label class="fl2" for="ecm-template-speaker">
+            Speaker Name *
+          </label>
+          <input class="fi2"
+                 id="ecm-template-speaker"
+                 type="text"
+                 required
+                 disabled>
+        </div>
+
+        <div class="fg2"
+             style="border:1px dashed var(--border);padding:12px;border-radius:var(--r2);margin-top:10px;">
+
+          <label class="fl2" for="ecm-template-file">
+            PDF Template *
+          </label>
+
+          <input class="fi2"
+                 id="ecm-template-file"
+                 type="file"
+                 accept=".pdf,application/pdf"
+                 required
+                 disabled>
+
+          <div style="font-size:11px;color:var(--t3);margin-top:6px;">
+            Single-page, unrotated landscape PDF only. Minimum size: 600 x 400 PDF points. Maximum file size: 10 MiB. Encrypted PDFs are not supported.
+          <br>
+          Use the standardized certificate layout with reserved spaces for the member name, session title, speaker, completion timestamp and verification ID.
+          </div>
+        </div>
+
+        <div id="ecm-template-error"
+             role="alert"
+             hidden
+             style="background:var(--red-l);color:var(--red-d);padding:10px 12px;border-radius:var(--r2);font-size:12px;margin-top:10px;">
+        </div>
+
+        <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;">
+
+          <button type="button"
+                  class="btn btn-ghost btn-sm"
+                  id="ecm-template-cancel"
+                  onclick="cancelEcmTemplateUpload()">
+            Cancel
+          </button>
+
+          <button type="button"
+                  class="btn btn-ghost btn-sm"
+                  id="ecm-template-refresh"
+                  onclick="refreshEcmTemplate()">
+            Refresh Status
+          </button>
+
+          <button type="submit"
+                  class="btn btn-red btn-sm"
+                  id="ecm-template-submit"
+                  disabled>
+            Upload Template
+          </button>
+
+        </div>
+
+        <div style="font-size:11px;color:var(--t3);margin-top:9px;">
+          Uploading a template does not issue or release certificates.
+        </div>
+
+      </form>
+    </div>
+  </div>
+<div class="mb" style="padding-top:0;">
+  <section id="ecm-release-panel"
+           style="border-top:1px solid var(--border);padding-top:14px;">
+
+    <div class="ct" style="margin-bottom:10px;">
+      Certificate Release
+    </div>
+
+    <div id="ecm-release-status"
+         role="status"
+         aria-live="polite"
+         style="background:var(--bg);padding:11px 12px;border-radius:var(--r2);font-size:12px;line-height:1.6;margin-bottom:10px;">
+      Loading attendance report...
+    </div>
+
+    <div id="ecm-release-summary"
+         style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px;">
+    </div>
+
+    <label style="display:flex;align-items:center;gap:7px;font-size:12px;margin-bottom:10px;">
+      <input type="checkbox"
+             id="ecm-release-all"
+             onchange="selectAllEcmRelease(this.checked)"
+             disabled>
+      Select all available qualified attendees
+    </label>
+
+    <div style="overflow:auto;max-height:260px;border:1px solid var(--border);border-radius:var(--r2);">
+      <table style="width:100%;font-size:12px;border-collapse:collapse;">
+        <thead>
+          <tr style="text-align:left;background:var(--bg);">
+            <th style="padding:9px;">Select</th>
+            <th style="padding:9px;">Member</th>
+            <th style="padding:9px;">Attendance</th>
+            <th style="padding:9px;">Eligibility / Status</th>
+          </tr>
+        </thead>
+
+        <tbody id="ecm-release-attendees"></tbody>
+      </table>
+    </div>
+
+    <div id="ecm-release-selection"
+         style="font-size:12px;color:var(--t3);margin-top:9px;">
+      0 attendees selected
+    </div>
+
+    <div id="ecm-release-message"
+         role="status"
+         aria-live="polite"
+         hidden
+         style="padding:10px 12px;border-radius:var(--r2);font-size:12px;line-height:1.5;margin-top:10px;">
+    </div>
+
+    <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;">
+
+      <button type="button"
+              class="btn btn-ghost btn-sm"
+              id="ecm-release-refresh"
+              onclick="refreshEcmRelease()">
+        Refresh Attendance Report
+      </button>
+
+      <button type="button"
+              class="btn btn-green btn-sm"
+              id="ecm-release-submit"
+              onclick="submitEcmRelease()"
+              disabled>
+        Release Certificates
+      </button>
+
+    </div>
+
+    <div style="font-size:11px;color:var(--t3);margin-top:9px;">
+      Only qualified attendees may receive certificates.
+      Certificates become claimable after the entire selected batch is successfully released.
+    </div>
+
+  </section>
+</div>
+<div class="mf"><button class="btn btn-ghost" onclick="handleDownloadAllZip()">⬇ Download All</button><button class="btn btn-red" onclick="handleBulkSend()">📧 Send to Members</button></div></div>
 </div>
 <div class="mo" id="a-edit-member">
   <div class="modal"><div class="mh"><div><div class="mt" id="aem-title">✏️ Edit Member</div><div style="font-size:12px;color:var(--t3);margin-top:2px;" id="aem-sub"></div></div><button class="mc" onclick="closeMo('a-edit-member')">✕</button></div>

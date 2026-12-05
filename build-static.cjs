@@ -11,7 +11,9 @@ const files = [
     "payment.css",
     "payment.js",
     "payment-ui.js",
-    "payment-return.js"
+    "payment-return.js",
+    "verify.html",
+    "verify.js"
 ];
 
 for (const file of files) {
