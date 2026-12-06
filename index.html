@@ -836,7 +836,26 @@
         <button class="pt" onclick="aSwitchTab(this,'at-monitor')">📊 Distribution</button>
       </div>
       <div id="at-certs" class="apanel active">
-        <div class="fbar"><select class="fs2" style="width:auto;" id="a-cert-filter" onchange="renderAdminCertificates()"><option value="">All Sessions</option></select><button class="btn btn-ghost btn-sm" onclick="handleDownloadAllZip()">⬇ Download All (ZIP)</button><button class="btn btn-green btn-sm" onclick="handleBulkSend()">📧 Bulk Send</button></div>
+        <div class="fbar"><select class="fs2"
+          style="width:auto;max-width:100%;"
+          id="a-cert-area"
+          aria-label="Area of Expertise"
+          onchange="onAdminCertificateFilterChange()">
+          <option value="">All Areas of Expertise</option>
+        </select>
+        <input class="fi2"
+          type="search"
+          id="a-cert-search"
+          aria-label="Search certificate sessions"
+          placeholder="Search session title..."
+          style="width:240px;max-width:100%;"
+          oninput="onAdminCertificateFilterChange()">
+        <input type="hidden" id="a-cert-session-id" value="">
+        <button type="button"
+          class="btn btn-ghost btn-sm"
+          onclick="clearAdminCertificateFilters()">
+          Clear Filters
+        </button><button class="btn btn-ghost btn-sm" onclick="handleDownloadAllZip()">⬇ Download All (ZIP)</button><button class="btn btn-green btn-sm" onclick="handleBulkSend()">📧 Bulk Send</button></div>
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin-bottom:14px;" id="a-cert-minis"></div>
         <div class="card"><table class="dt"><thead><tr><th>Member</th><th>Session</th><th>Attendance</th><th>Certificate</th><th>Email</th><th>Actions</th></tr></thead><tbody id="a-cert-tbody"></tbody></table></div>
       </div>

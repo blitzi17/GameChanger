@@ -3325,8 +3325,20 @@ function fillAdminSelects() {
   fill('a-sess-area', d.areas || [], 'All Areas');
   fillReportSelects();
   const roleSel = document.getElementById('a-mem-role'); if (roleSel) roleSel.style.display = isSuperAdmin() ? '' : 'none';
-  const withRegs = (d.sessions || []).filter(s => Number(s.registered) > 0);
-  fill('a-cert-filter', withRegs.map(s => s.session_id), 'All Sessions', id => { const s = withRegs.find(x => x.session_id === id); return `${s.title} · ${fmtDateShort(s.start)}`; });
+  const certificateAreas = [...new Set([
+    ...(d.areas || []),
+    ...(d.sessions || [])
+      .filter(s => s.status !== 'Draft')
+      .map(s => s.area)
+  ].filter(Boolean))].sort((a, b) =>
+    String(a).localeCompare(String(b))
+  );
+
+  fill(
+    'a-cert-area',
+    certificateAreas,
+    'All Areas of Expertise'
+  );
   const paySessions = [...new Map((d.payments || []).filter(p => p.session_id).map(p => [p.session_id, p.session])).entries()];
   fill('a-pay-session', paySessions.map(x => x[0]), 'All Sessions', id => (paySessions.find(x => x[0] === id) || [, id])[1]);
 }
@@ -3568,7 +3580,17 @@ function goToAttendance(sessionId) {
   const s = (ad().sessions || []).find(x => x.session_id === sessionId);
   if (s && !Number(s.log_count)) { aOpenSync(sessionId); return; }     // not synced yet → sync tab
   aShowPage('attendance');
-  const f = document.getElementById('a-cert-filter'); if (f && [...f.options].some(o => o.value === sessionId)) { f.value = sessionId; renderAdminCertificates(); }
+  if (!s || s.status === 'Draft') return;
+
+  const area = document.getElementById('a-cert-area');
+  const search = document.getElementById('a-cert-search');
+  const exact = document.getElementById('a-cert-session-id');
+
+  if (area) area.value = s.area || '';
+  if (search) search.value = s.title || '';
+  if (exact) exact.value = s.session_id;
+
+  renderAdminCertificates();
 }
 function copyZoomLink(sessionId) {
   const s = (ad().sessions || []).find(x => x.session_id === sessionId);
@@ -3958,16 +3980,64 @@ async function handleGenerateCertificates(sessionId) {
 
   openCertTemplate(sessionId);
 }
+function onAdminCertificateFilterChange() {
+  const exact = document.getElementById('a-cert-session-id');
+  if (exact) exact.value = '';
+
+  renderAdminCertificates();
+}
+
+function clearAdminCertificateFilters() {
+  [
+    'a-cert-area',
+    'a-cert-search',
+    'a-cert-session-id'
+  ].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+
+  renderAdminCertificates();
+}
+
 function renderAdminCertificates() {
-  const d = ad(), filter = document.getElementById('a-cert-filter')?.value || '';
-  const sessions = (d.sessions || []).filter(s => s.status !== 'Draft' && (!filter || s.session_id === filter));
+  const d = ad();
+
+  const area =
+    document.getElementById('a-cert-area')?.value || '';
+
+  const search = (
+    document.getElementById('a-cert-search')?.value || ''
+  ).trim().toLowerCase();
+
+  const exact =
+    document.getElementById('a-cert-session-id')?.value || '';
+
+  const filtering = Boolean(area || search || exact);
+
+  const sessions = (d.sessions || []).filter(s => {
+    if (s.status === 'Draft') return false;
+    if (exact && s.session_id !== exact) return false;
+    if (area && s.area !== area) return false;
+
+    return !search ||
+      String(s.title || '').toLowerCase().includes(search);
+  });
+
+  const matchingSessionIds = new Set(
+    sessions.map(s => s.session_id)
+  );
   setHtml('a-cert-minis', sessions.length ? sessions.map(s => {
     const a = areaStyle(s.area);
     const has = Number(s.certs) > 0;
     return `<div class="cert-mini" style="background:${has ? a.grad : 'linear-gradient(135deg,#B71C1C,#E53935)'};" onclick="openCertTemplate('${esc(s.session_id)}')"><div class="cmi"><div style="font-size:18px;margin-bottom:3px;">${has ? a.seal : '⏳'}</div><div class="cmit">${esc(s.title)}</div><div style="font-size:10px;opacity:.7;margin-top:2px;">${has ? fmtInt(s.certs) + (Number(s.certs) === 1 ? ' certificate created' : ' certificates created') : (Number(s.log_count) ? 'Attendance records available' : 'Awaiting Sync')}</div></div></div>`;
-  }).join('') : `<div style="grid-column:1/-1;">${emptyState('🏆', 'No available training sessions.')}</div>`);
+  }).join('') : `<div style="grid-column:1/-1;">${emptyState('🏆', filtering
+      ? 'No training sessions match your filters.'
+      : 'No available training sessions.')}</div>`);
 
-  const regs = (d.registrations || []).filter(r => !filter || r.session_id === filter);
+  const regs = (d.registrations || []).filter(r =>
+    !filtering || matchingSessionIds.has(r.session_id)
+  );
   setHtml('a-cert-tbody', regs.length ? regs.map(r => {
     const pct = r.attendance_pct;
     const attBadge = pct == null ? (r.attendance_status === 'ABSENT' ? '<span class="badge bg-r">Absent</span>' : '<span class="badge bg-gr">No data</span>') : `<span class="badge ${pct >= 80 ? 'bg-g' : 'bg-r'}">${attendancePercent(pct)}</span>`;
@@ -3991,7 +4061,9 @@ function renderAdminCertificates() {
       actions = session?.status === 'Completed' ? `<button class="btn btn-xs btn-ghost" onclick="handleOverrideCert('${esc(r.registration_id)}')">Review Attendance</button>` : '—';
     }
     return `<tr><td class="nc">${esc(r.member || r.email || '—')}</td><td>${esc(r.session)}</td><td>${attBadge}</td><td>${cert}</td><td>${r.email_sent_at ? '<span class="badge bg-g">✓ Sent</span>' : '—'}</td><td>${actions}</td></tr>`;
-  }).join('') : emptyRow(6, 'No attendance records yet. They appear after a session starts and members have registered.'));
+  }).join('') : emptyRow(6, filtering
+      ? 'No attendance records match your filters.'
+      : 'No attendance records yet. They appear after a session starts and members have registered.'));
 }
 function renderCertMonitor() {
   const d = ad(), cs = d.cert_status || {};
