@@ -374,7 +374,7 @@
 
 /* HITPAY_MEMBER_PAYMENT_HISTORY_V1 */
 
-#mp-payments .hp-history-meta {
+#mp-attendance .hp-history-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -382,8 +382,8 @@
     margin-top: 6px;
 }
 
-#mp-payments .hp-history-provider,
-#mp-payments .hp-history-sandbox {
+#mp-attendance .hp-history-provider,
+#mp-attendance .hp-history-sandbox {
     display: inline-flex;
     align-items: center;
     padding: 3px 7px;
@@ -393,18 +393,18 @@
     line-height: 1.4;
 }
 
-#mp-payments .hp-history-provider {
+#mp-attendance .hp-history-provider {
     background: var(--blue-l, #EFF6FF);
     color: var(--blue, #2563EB);
 }
 
-#mp-payments .hp-history-sandbox {
+#mp-attendance .hp-history-sandbox {
     background: var(--yellow-l, #FEF3C7);
     color: #92400E;
 }
 
-#mp-payments .hp-history-note,
-#mp-payments .hp-history-order {
+#mp-attendance .hp-history-note,
+#mp-attendance .hp-history-order {
     margin-top: 4px;
     font-size: 11px;
     font-weight: 400;
@@ -412,13 +412,13 @@
     color: var(--t3);
 }
 
-#mp-payments .hp-history-reference {
+#mp-attendance .hp-history-reference {
     font-size: 12px;
     color: var(--t2);
     overflow-wrap: anywhere;
 }
 
-#mp-payments .hp-history-notice {
+#mp-attendance .hp-history-notice {
     margin: 0 0 12px;
     padding: 10px 12px;
     border: 1px solid var(--border, #E5E7EB);
@@ -428,15 +428,15 @@
     color: var(--t2);
 }
 
-#mp-payments .hp-history-table {
+#mp-attendance .hp-history-table {
     overflow-x: auto;
 }
 
-#mp-payments .hp-history-table .dt {
+#mp-attendance .hp-history-table .dt {
     min-width: 720px;
 }
 
-#mp-payments .hp-history-table td {
+#mp-attendance .hp-history-table td {
     vertical-align: top;
 }
 
@@ -444,7 +444,7 @@
 
 /* HITPAY_MEMBER_PAYMENT_ACTIONS_V1 */
 
-#mp-payments .hp-history-actions {
+#mp-attendance .hp-history-actions {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -452,21 +452,171 @@
     min-width: 110px;
 }
 
-#mp-payments .hp-history-actions .btn {
+#mp-attendance .hp-history-actions .btn {
     white-space: nowrap;
     justify-content: center;
 }
 
-#mp-payments .hp-history-actions .btn:disabled {
+#mp-attendance .hp-history-actions .btn:disabled {
     opacity: 0.55;
     cursor: not-allowed;
 }
 
-#mp-payments .hp-history-actions .btn:focus-visible {
+#mp-attendance .hp-history-actions .btn:focus-visible {
     outline: 2px solid var(--blue);
     outline-offset: 3px;
 }
 
-#mp-payments .hp-history-table .dt {
+#mp-attendance .hp-history-table .dt {
     min-width: 860px;
+}
+
+
+/* MEMBER_ATTENDANCE_PAYMENT_INTEGRATION_V1 */
+
+.member-session-payments {
+    margin-top: 24px;
+    min-width: 0;
+    scroll-margin-top: 20px;
+}
+
+.member-payment-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 13px;
+    margin-bottom: 18px;
+}
+
+.member-payment-description {
+    font-size: 12px;
+    color: var(--t2);
+    line-height: 1.6;
+    margin: 8px 0 14px;
+}
+
+#m-history .m-hitem {
+    flex-wrap: wrap;
+}
+
+.member-attendance-payment {
+    flex: 0 0 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+}
+
+.member-attendance-payment-status {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.member-attendance-transaction,
+.member-pending-transaction {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px;
+    margin-top: 10px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow-wrap: anywhere;
+}
+
+.member-session-payments .hp-history-table {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+@media (max-width: 600px) {
+    .member-payment-summary {
+        grid-template-columns: 1fr;
+        gap: 8px;
+    }
+
+    .member-attendance-transaction,
+    .member-pending-transaction {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .member-attendance-payment .hp-history-actions,
+    .member-pending-transaction .hp-history-actions {
+        flex-wrap: wrap;
+    }
+}
+
+
+/* MEMBER_SESSION_PAYMENT_REFINEMENT_V2 */
+
+#mp-attendance #m-other-payments[hidden] {
+    display: none !important;
+}
+
+#mp-attendance #m-session-payments {
+    margin: 18px 0;
+}
+
+#mp-attendance #m-other-payments {
+    margin-top: 20px;
+}
+
+#mp-attendance .fbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+#mp-attendance #mpay-status {
+    width: auto;
+    max-width: 100%;
+}
+
+#mp-attendance .hp-history-note {
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--t3);
+}
+
+#mp-attendance .member-attendance-transaction {
+    padding: 10px 12px;
+}
+
+#mp-attendance .hp-history-actions {
+    flex-wrap: wrap;
+}
+
+#mp-attendance .hp-history-table {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+
+/* MEMBER_ATTENDANCE_RECEIPT_LAYOUT */
+
+#mp-attendance .member-attendance-payment-status > .hp-history-actions,
+#mp-attendance .member-pending-transaction .hp-history-actions {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    gap: 8px;
+}
+
+#mp-attendance .member-attendance-payment-status > .hp-history-actions {
+    margin-left: auto;
+}
+
+@media (max-width: 600px) {
+    #mp-attendance .member-attendance-payment-status > .hp-history-actions {
+        margin-left: 0;
+        width: 100%;
+    }
 }

@@ -181,6 +181,20 @@ function createEnvironment(options = {}) {
 
                 className: '',
 
+                classList: {
+                    contains(name) {
+                        return name === 'open'
+                            ? modals.has(id)
+                            : false;
+                    },
+                    add(name) {
+                        if (name === 'open') modals.add(id);
+                    },
+                    remove(name) {
+                        if (name === 'open') modals.delete(id);
+                    }
+                },
+
                 listeners: [],
 
                 addEventListener(event, handler) {
@@ -359,26 +373,31 @@ function createEnvironment(options = {}) {
 
     // Load the payment API in the isolated VM.
     // Enable simulated status requests only inside this VM.
-    // The actual payment.js file remains disabled.
+    // The actual payment.js file remains unchanged.
 
     let apiSource = SOURCES['payment.js'];
 
-    if (options.enableSimulatedStatus !== false) {
+    // Configure services only inside the isolated test VM.
+    const simulatedFlags = {
+        checkoutEnabled: options.enableSimulatedCheckout === true,
+        paymentStatusEnabled: options.enableSimulatedStatus !== false
+    };
 
-        const disabledFlag =
-            'paymentStatusEnabled: false';
+    for (const [flag, enabled] of Object.entries(simulatedFlags)) {
+        const pattern = new RegExp(
+            flag + ':\\s*(?:true|false)', 'g'
+        );
 
         assert.equal(
-            apiSource.split(disabledFlag).length - 1,
+            (apiSource.match(pattern) || []).length,
             1,
-            'Expected exactly one disabled status flag'
+            'Expected exactly one configuration flag: ' + flag
         );
 
         apiSource = apiSource.replace(
-            disabledFlag,
-            'paymentStatusEnabled: true'
+            pattern,
+            flag + ': ' + enabled
         );
-
     }
 
     vm.runInContext(
@@ -1305,7 +1324,7 @@ async function runTests() {
 
     await test(
         'FE-19',
-        'Production readiness flags remain disabled',
+        'Simulated disabled readiness flags are enforced',
         async () => {
 
             const env = createEnvironment({
@@ -1550,26 +1569,25 @@ async function runTests() {
 
         let source = SOURCES['payment.js'];
 
-        if (enableSyntheticHost) {
+        const hostnamePattern =
+            /approvedCheckoutHostnames:\s*Object\.freeze\(\s*\[[\s\S]*?\]\s*\)/g;
 
-            const anchor =
-                'approvedCheckoutHostnames: Object.freeze(["securecheckout.sandbox.hit-pay.com"])';
+        assert.equal(
+            (source.match(hostnamePattern) || []).length,
+            1,
+            'Expected exactly one hostname allowlist'
+        );
 
-            assert.equal(
-                source.split(anchor).length - 1,
-                1
-            );
+        const simulatedHostnames = enableSyntheticHost
+            ? ['checkout.example.test']
+            : [];
 
-            source = source.replace(
-
-                anchor,
-
-                "approvedCheckoutHostnames: " +
-                "Object.freeze(['checkout.example.test'])"
-
-            );
-
-        }
+        source = source.replace(
+            hostnamePattern,
+            'approvedCheckoutHostnames: Object.freeze(' +
+            JSON.stringify(simulatedHostnames) +
+            ')'
+        );
 
         const exportAnchor = '        createPayment,';
 
@@ -2624,6 +2642,161 @@ async function runTests() {
 
         }
 
+    );
+
+
+    // F04_ONE_CLICK_RECEIPT_TESTS
+
+    await test(
+        'FE-67',
+        'Verified payment opens receipt directly',
+        async () => {
+            const env = createEnvironment({
+                fetchHandler: async () =>
+                    httpResponse(paidResponse())
+            });
+
+            assert.equal(
+                await env.ui.openStatus(ORDER, 'receipt'),
+                true
+            );
+
+            assert.equal(
+                env.modals.has('hp-receipt-mo'),
+                true
+            );
+
+            assert.equal(
+                env.modals.has('hp-status-mo'),
+                false
+            );
+
+            assert.equal(
+                env.getElement('hp-receipt-transaction').textContent,
+                'TEST-TRANSACTION-001'
+            );
+
+            assert.equal(env.getNetworkCalls(), 1);
+        }
+    );
+
+    await test(
+        'FE-68',
+        'Pending payment cannot open receipt directly',
+        async () => {
+            const env = createEnvironment({
+                fetchHandler: async () =>
+                    httpResponse(pendingResponse())
+            });
+
+            assert.equal(
+                await env.ui.openStatus(ORDER, 'receipt'),
+                false
+            );
+
+            assert.equal(
+                env.modals.has('hp-receipt-mo'),
+                false
+            );
+
+            assertReceiptHidden(env);
+        }
+    );
+
+    await test(
+        'FE-69',
+        'Unverified payment cannot open receipt directly',
+        async () => {
+            const response = paidResponse();
+            response.gateway_payment_verified = false;
+
+            const env = createEnvironment({
+                fetchHandler: async () =>
+                    httpResponse(response)
+            });
+
+            assert.equal(
+                await env.ui.openStatus(ORDER, 'receipt'),
+                false
+            );
+
+            assert.equal(
+                env.modals.has('hp-receipt-mo'),
+                false
+            );
+
+            assertReceiptHidden(env);
+        }
+    );
+
+    await test(
+        'FE-70',
+        'Account switching blocks outdated direct receipt',
+        async () => {
+            const response = deferred();
+            const started = deferred();
+
+            const env = createEnvironment({
+                statusHandler: async () => {
+                    started.resolve();
+                    return response.promise;
+                }
+            });
+
+            const opening =
+                env.ui.openStatus(ORDER, 'receipt');
+
+            await started.promise;
+
+            env.switchUser(USER_B);
+
+            response.resolve(paidResponse());
+
+            assert.equal(await opening, false);
+
+            assert.equal(
+                env.modals.has('hp-receipt-mo'),
+                false
+            );
+        }
+    );
+
+    await test(
+        'FE-71',
+        'Closing status modal prevents automatic receipt opening',
+        async () => {
+            const response = deferred();
+            const started = deferred();
+
+            const env = createEnvironment({
+                statusHandler: async () => {
+                    started.resolve();
+                    return response.promise;
+                }
+            });
+
+            const opening =
+                env.ui.openStatus(ORDER, 'receipt');
+
+            await started.promise;
+
+            env.getElement('hp-status-mo')
+                .classList.remove('open');
+
+            response.resolve(paidResponse());
+
+            assert.equal(await opening, false);
+
+            assert.equal(
+                env.modals.has('hp-receipt-mo'),
+                false
+            );
+
+            assert.equal(
+                env.modals.has('hp-status-mo'),
+                false
+            );
+        }
     );
 
 

@@ -1631,7 +1631,10 @@ const GameChangerPaymentUI = (() => {
     // ========================================================
 
 
-    async function openStatus(orderReference) {
+    async function openStatus(
+        orderReference,
+        action = 'status'
+    ) {
 
         if (!CONFIG.paymentStatusEnabled) {
 
@@ -1687,7 +1690,40 @@ const GameChangerPaymentUI = (() => {
 
         openMo('hp-status-mo');
 
-        return await refreshStatus();
+        const expectedGeneration = requestGeneration + 1;
+        const refreshed = await refreshStatus();
+
+        if (
+            !refreshed ||
+            requestGeneration !== expectedGeneration ||
+            !ownsPaymentInterface() ||
+            currentOrderReference !== orderReference ||
+            paymentOwnerId !== userId
+        ) {
+            return false;
+        }
+
+        if (action === 'receipt') {
+            if (!element('hp-status-mo').classList.contains('open')) {
+                return false;
+            }
+
+            if (!currentReceipt) {
+                showToast(
+                    'A verified receipt is not available.',
+                    'info'
+                );
+
+                return false;
+            }
+
+            openReceipt();
+
+            return element('hp-receipt-mo')
+                .classList.contains('open');
+        }
+
+        return true;
 
     }
 

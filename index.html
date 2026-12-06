@@ -268,9 +268,8 @@
       <a class="nav-item" onclick="mShowPage('profile')" id="mn-profile"><svg class="ni" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>My Profile</a>
       <div class="nav-sec">Menu</div>
       <a class="nav-item active" onclick="mShowPage('home')" id="mn-home"><svg class="ni" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>Analytical Dashboard</a>
-      <a class="nav-item" onclick="mShowPage('attendance')" id="mn-attendance"><svg class="ni" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>Session</a>
+      <a class="nav-item" onclick="mShowPage('attendance')" id="mn-attendance"><svg class="ni" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>Session<span class="nb" id="m-nb-pay" style="background:var(--yellow);color:#7A4A00;display:none;"></span></a>
       <a class="nav-item" onclick="mShowPage('career')" id="mn-career"><svg class="ni" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>Career Path</a>
-      <a class="nav-item" onclick="mShowPage('payments')" id="mn-payments"><svg class="ni" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>Payment Records<span class="nb" id="m-nb-pay" style="background:var(--yellow);color:#7A4A00;display:none;"></span></a>
       <a class="nav-item" onclick="mShowPage('certificates')" id="mn-certificates"><svg class="ni" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>E-Certificate</a>
     </div>
     <div class="sb-footer">
@@ -353,7 +352,21 @@
           <select class="fs2" style="width:auto;" id="m-hist-area" onchange="renderMemberAttendance()"><option value="">All Areas</option></select>
           <input class="fi2" id="m-hist-search" placeholder="Search sessions..." style="max-width:220px;" oninput="renderMemberAttendance()">
           <select class="fs2" style="width:auto;" id="m-hist-date" onchange="renderMemberAttendance()"><option value="">Any Date</option><option value="month">This Month</option><option value="30">Last 30 Days</option></select>
-          <button class="btn btn-ghost btn-sm" onclick="handleExport('attendance history')">⬇ Export</button>
+<select class="fs2"
+          style="width:auto;"
+          id="mpay-status"
+          onchange="renderMemberAttendance()">
+          <option value="">All Payment Status</option>
+          <option value="FREE">Free</option><option value="PAID">Paid</option>
+          <option value="PENDING_PAYMENT">Pending</option>
+          <option value="FAILED">Failed</option>
+          <option value="CANCELLED">Cancelled</option>
+          <option value="REFUNDED">Refunded</option>
+          <option value="REVIEW_REQUIRED">Review required</option>
+          <option value="WAIVED">Waived</option>
+          <option value="UNPAID">Unpaid</option>
+        </select>
+
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:20px;">
           <div class="card cp" style="border-left:4px solid var(--red);" id="m-att-next"></div>
@@ -379,8 +392,53 @@
           </div>
         </div>
 
-        <div class="ch"><div style="font-family:var(--font-h);font-size:14px;font-weight:700;">📋 Attendance History</div><button class="btn btn-ghost btn-sm" onclick="handleExport('all attendance records')">⬇ Export All</button></div>
+        <section id="m-session-payments">
+<div class="card cp" style="margin-bottom:16px;border-left:4px solid var(--yellow);">
+        <div class="ch" style="margin-bottom:10px;"><div class="ct">⏳ Awaiting Payment</div></div>
+        <div id="mpay-dues"></div>
+      </div>
+</section>
+<div class="ch"><div style="font-family:var(--font-h);font-size:14px;font-weight:700;">📋 Attendance History</div><button class="btn btn-ghost btn-sm"
+        onclick="handleExport('my session records')">
+        ⬇ Export CSV
+    </button></div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;" id="m-history"></div>
+
+    <!-- PAYMENT -->
+    <section id="m-other-payments" hidden>
+<div class="ch" style="margin-top:20px;">
+        <div class="ct">Other Payment Transactions</div>
+      </div>
+      <p class="member-payment-description">
+        Transactions not linked to attendance history, including
+        pending payments and other payment attempts.
+      </p>
+
+      <!-- HITPAY_MEMBER_PAYMENT_HISTORY_V1 -->
+
+      <!-- HITPAY_MEMBER_PAYMENT_ACTIONS_V1 -->
+
+
+
+      <div class="card hp-history-table">
+        <table class="dt">
+          <thead>
+            <tr>
+              <th>Session</th>
+              <th>Amount</th>
+              <th>Method</th>
+              <th>Date</th>
+              <th>Reference</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="mpay-tbody"></tbody>
+        </table>
+      </div>
+</section>
+
+
       </div>
     </div>
 
@@ -400,70 +458,6 @@
             <div id="m-skill-tree"></div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- PAYMENT -->
-    <div id="mp-payments" class="page">
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-bottom:18px;">
-        <div class="card cp" style="text-align:center;"><div style="font-size:20px;font-weight:800;font-family:var(--font-h);color:var(--green);" id="mpay-paid">—</div><div style="font-size:12px;color:var(--t2);">Total Paid</div></div>
-        <div class="card cp" style="text-align:center;"><div style="font-size:20px;font-weight:800;font-family:var(--font-h);color:var(--yellow);" id="mpay-due">—</div><div style="font-size:12px;color:var(--t2);" id="mpay-due-lbl">Awaiting Payment</div></div>
-        <div class="card cp" style="text-align:center;"><div style="font-size:20px;font-weight:800;font-family:var(--font-h);color:var(--blue);" id="mpay-count">—</div><div style="font-size:12px;color:var(--t2);">Transactions</div></div>
-      </div>
-      <div class="card cp" style="margin-bottom:16px;border-left:4px solid var(--yellow);">
-        <div class="ch" style="margin-bottom:10px;"><div class="ct">⏳ Awaiting Payment</div></div>
-        <div id="mpay-dues"></div>
-      </div>
-      <div class="fbar">
-        <select class="fs2"
-          style="width:auto;"
-          id="mpay-status"
-          onchange="renderMemberPayments()">
-          <option value="">All Status</option>
-          <option value="PAID">Paid</option>
-          <option value="PENDING_PAYMENT">Pending</option>
-          <option value="FAILED">Failed</option>
-          <option value="CANCELLED">Cancelled</option>
-          <option value="REFUNDED">Refunded</option>
-          <option value="REVIEW_REQUIRED">Review required</option>
-          <option value="WAIVED">Waived</option>
-          <option value="UNPAID">Unpaid</option>
-        </select>
-        <input class="fi2" id="mpay-search" placeholder="Search session or reference..." style="max-width:220px;" oninput="renderMemberPayments()">
-        <button class="btn btn-ghost btn-sm" onclick="handleExport('my payments')">⬇ Export</button>
-      </div>
-      <!-- HITPAY_MEMBER_PAYMENT_HISTORY_V1 -->
-
-      <!-- HITPAY_MEMBER_PAYMENT_ACTIONS_V1 -->
-
-      <div class="hp-history-notice">
-        Sandbox payments are test transactions.
-        They are excluded from actual payment totals.
-        Transaction history includes both ordinary
-        and sandbox records.
-
-        <div class="hp-history-note">
-          HitPay receipts require current server
-          verification. Select View receipt to check
-          the payment before opening its verified receipt.
-        </div>
-      </div>
-
-      <div class="card hp-history-table">
-        <table class="dt">
-          <thead>
-            <tr>
-              <th>Session</th>
-              <th>Amount</th>
-              <th>Method</th>
-              <th>Date</th>
-              <th>Reference</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="mpay-tbody"></tbody>
-        </table>
       </div>
     </div>
 

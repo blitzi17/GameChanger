@@ -71,6 +71,11 @@ const HISTORY_SOURCE = extract(
     'function renderMemberPayments() {'
 );
 
+const ATTENDANCE_PAYMENT_SOURCE = extract(
+    'function attendancePaymentRegistration(history) {',
+    'function memberAttendanceTransactionIds() {'
+);
+
 const EXPORT_SOURCE = extract(
     'function safeMemberPaymentCSVValue(',
     'function handleExport('
@@ -173,7 +178,13 @@ function createEnvironment(options = {}) {
                 textContent: '',
                 innerHTML: '',
                 value: '',
-                style: {}
+                style: {},
+                classList: {
+                    add() {},
+                    remove() {},
+                    contains() { return false; },
+                    toggle() {}
+                }
             });
         }
 
@@ -191,7 +202,7 @@ function createEnvironment(options = {}) {
         loggedInUser: { uid: MEMBER_A },
 
         memberPayments: null,
-        memberData: null,
+        memberData: { history: [] },
         payingSessionId: null,
 
         document: {
@@ -227,6 +238,14 @@ function createEnvironment(options = {}) {
             calls.renders++;
         },
 
+        renderMemberAttendance() {
+            context.renderMemberPayments();
+        },
+
+        md() {
+            return context.memberData || { history: [] };
+        },
+
         updateMemberBadges() {
             calls.badges++;
         },
@@ -246,6 +265,14 @@ function createEnvironment(options = {}) {
         isProtectedHitPaySession(id) {
             return typeof id === 'string' &&
                 id.toLowerCase() === SANDBOX;
+        },
+
+        REG_PAY_LABEL: {
+            PAID: ['bg-g', 'Paid'],
+            PENDING_PAYMENT: ['bg-y', 'Pending'],
+            UNPAID: ['bg-y', 'Unpaid'],
+            FREE: ['bg-g', 'Free'],
+            WAIVED: ['bg-g', 'Waived']
         },
 
         PAYMENT_LABEL: {
@@ -291,6 +318,7 @@ function createEnvironment(options = {}) {
             AUTH_SOURCE,
             LOADER_SOURCE,
             HISTORY_SOURCE,
+            ATTENDANCE_PAYMENT_SOURCE,
             EXPORT_SOURCE
         ].join('\n\n'),
         context,
@@ -543,7 +571,9 @@ async function main() {
                 },
                 {
                     session_id: SANDBOX,
-                    fee: 100
+                    fee: 100,
+                    is_sandbox: true,
+                    payment_provider: 'HITPAY'
                 }
             ]);
 
@@ -1246,6 +1276,7 @@ async function main() {
             env.setCache([
                 ordinaryPayment(),
                 sandboxPayment({
+                    transaction_id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
                     reconciliation_required: true
                 })
             ]);
@@ -1259,7 +1290,7 @@ async function main() {
 
             const exported = env.calls.exports[0];
 
-            assert.equal(exported.headers.length, 11);
+            assert.equal(exported.headers.length, 19);
             assert.equal(exported.rows.length, 2);
 
             const providerIndex =
@@ -1269,7 +1300,7 @@ async function main() {
                 exported.headers.indexOf('Environment');
 
             const statusIndex =
-                exported.headers.indexOf('Status');
+                exported.headers.indexOf('Payment Status');
 
             const orderIndex =
                 exported.headers.indexOf('Order Reference');
@@ -1286,7 +1317,7 @@ async function main() {
 
             assert.equal(
                 exported.rows[1][providerIndex],
-                'HitPay'
+                'HITPAY'
             );
 
             assert.equal(
@@ -1362,7 +1393,13 @@ async function main() {
             const row = env.calls.exports[0].rows[0];
 
             assert.equal(row[0], "'=1+1");
-            assert.equal(row[4], "'@SUM(1,1)");
+            const referenceIndex =
+                env.calls.exports[0].headers.indexOf(
+                    'Payment Reference'
+                );
+
+            assert.notEqual(referenceIndex, -1);
+            assert.equal(row[referenceIndex], "'@SUM(1,1)");
         }
     );
 
@@ -1411,6 +1448,375 @@ async function main() {
     );
 
 
+
+    await test(
+        'MH-31',
+        'Combine matching attendance and payment records',
+        async () => {
+            const env = createEnvironment();
+            const c = env.context;
+
+            env.setCache([sandboxPayment()]);
+
+            c.memberPayments.registrations = [{
+                registration_id: REGISTRATION,
+                session_id: SANDBOX,
+                payment_status: 'PAID'
+            }];
+
+            c.memberData.history = [{
+                registration_id: REGISTRATION,
+                session_id: SANDBOX,
+                title: 'Combined Training Session',
+                start: '2026-12-05T06:00:00Z',
+                area: 'HRIS',
+                duration: 60,
+                attendance_pct: 90,
+                attendance_status: 'COMPLETED'
+            }];
+
+            assert.equal(
+                await c.exportOwnedMemberPayments(),
+                true
+            );
+
+            const { headers, rows } = env.calls.exports[0];
+            const value = name =>
+                rows[0][headers.indexOf(name)];
+
+            assert.equal(rows.length, 1);
+            assert.equal(value('Session'), 'Combined Training Session');
+            assert.equal(value('Area'), 'HRIS');
+            assert.equal(value('Duration (min)'), 60);
+            assert.equal(value('Attendance %'), 90);
+            assert.equal(value('Attendance Status'), 'COMPLETED');
+            assert.equal(value('Registration Payment Status'), 'PAID');
+            assert.equal(value('Transaction ID'), TRANSACTION);
+            assert.equal(value('Amount'), 100);
+            assert.equal(value('Payment Status'), 'PAID');
+            assert.equal(value('Environment'), 'SANDBOX - TEST ONLY');
+        }
+    );
+
+    await test(
+        'MH-32',
+        'Export free attendance without payment transactions',
+        async () => {
+            const env = createEnvironment();
+            const c = env.context;
+
+            env.setCache([]);
+
+            c.memberPayments.registrations = [{
+                registration_id: REGISTRATION,
+                session_id: ORDINARY,
+                payment_status: 'FREE'
+            }];
+
+            c.memberData.history = [{
+                registration_id: REGISTRATION,
+                session_id: ORDINARY,
+                title: 'Free Training Session',
+                attendance_pct: 100
+            }];
+
+            assert.equal(
+                await c.exportOwnedMemberPayments(),
+                true
+            );
+
+            const { headers, rows } = env.calls.exports[0];
+
+            assert.equal(rows.length, 1);
+            assert.equal(
+                rows[0][headers.indexOf('Registration Payment Status')],
+                'FREE'
+            );
+            assert.equal(
+                rows[0][headers.indexOf('Transaction ID')],
+                ''
+            );
+            assert.equal(
+                rows[0][headers.indexOf('Amount')],
+                ''
+            );
+        }
+    );
+
+    await test(
+        'MH-33',
+        'Preserve transactions without attendance records',
+        async () => {
+            const env = createEnvironment();
+            const c = env.context;
+
+            env.setCache([
+                sandboxPayment({
+                    registration_id: null,
+                    status: 'PENDING_PAYMENT',
+                    receipt_available: false
+                })
+            ]);
+
+            c.memberData.history = [];
+
+            assert.equal(
+                await c.exportOwnedMemberPayments(),
+                true
+            );
+
+            const { headers, rows } = env.calls.exports[0];
+
+            assert.equal(rows.length, 1);
+            assert.equal(
+                rows[0][headers.indexOf('Transaction ID')],
+                TRANSACTION
+            );
+            assert.equal(
+                rows[0][headers.indexOf('Payment Status')],
+                'PENDING_PAYMENT'
+            );
+            assert.equal(
+                rows[0][headers.indexOf('Attendance Status')],
+                ''
+            );
+        }
+    );
+
+    await test(
+        'MH-34',
+        'Prevent duplicate transaction export across attendance records',
+        async () => {
+            const env = createEnvironment();
+            const c = env.context;
+
+            env.setCache([sandboxPayment()]);
+
+            c.memberPayments.registrations = [{
+                registration_id: REGISTRATION,
+                session_id: SANDBOX,
+                payment_status: 'PAID'
+            }];
+
+            const history = {
+                registration_id: REGISTRATION,
+                session_id: SANDBOX,
+                title: 'Duplicate Attendance Fixture'
+            };
+
+            c.memberData.history = [
+                { ...history },
+                { ...history }
+            ];
+
+            assert.equal(
+                await c.exportOwnedMemberPayments(),
+                true
+            );
+
+            const { headers, rows } = env.calls.exports[0];
+            const index = headers.indexOf('Transaction ID');
+
+            assert.equal(
+                rows.filter(row => row[index] === TRANSACTION).length,
+                1
+            );
+        }
+    );
+
+    await test(
+        'MH-35',
+        'Reject mismatched registration and session associations',
+        async () => {
+            const env = createEnvironment();
+            const c = env.context;
+
+            env.setCache([sandboxPayment()]);
+
+            c.memberPayments.registrations = [{
+                registration_id: REGISTRATION,
+                session_id: SANDBOX,
+                payment_status: 'PAID'
+            }];
+
+            const history = {
+                registration_id: REGISTRATION,
+                session_id: ORDINARY,
+                title: 'Unrelated Attendance Record'
+            };
+
+            c.memberData.history = [history];
+
+            assert.equal(
+                c.attendancePaymentRegistration(history),
+                null
+            );
+
+            assert.equal(
+                c.attendancePaymentTransactions(history).length,
+                0
+            );
+
+            assert.equal(
+                await c.exportOwnedMemberPayments(),
+                true
+            );
+
+            const { headers, rows } = env.calls.exports[0];
+
+            assert.equal(rows.length, 2);
+
+            const attendance = rows.find(
+                row => row[0] === 'Unrelated Attendance Record'
+            );
+
+            assert.ok(attendance);
+
+            assert.equal(
+                attendance[headers.indexOf('Transaction ID')],
+                ''
+            );
+
+            assert.equal(
+                attendance[headers.indexOf('Registration Payment Status')],
+                ''
+            );
+        }
+    );
+
+
+
+    // Attendance payment button rendering.
+
+    function renderAttendanceFixture(
+        payment,
+        registrationStatus = 'PAID',
+        statusEnabled = true
+    ) {
+        const env = createEnvironment({ statusEnabled });
+
+        env.setCache(payment ? [payment] : []);
+
+        const sessionId = payment
+            ? payment.session_id
+            : ORDINARY;
+
+        env.context.memberPayments.registrations = [{
+            registration_id: REGISTRATION,
+            session_id: sessionId,
+            payment_status: registrationStatus
+        }];
+
+        return env.context.attendancePaymentHtml({
+            registration_id: REGISTRATION,
+            session_id: sessionId
+        });
+    }
+
+    await test(
+        'MH-36',
+        'Verified paid attendance displays both payment buttons',
+        async () => {
+            const html = renderAttendanceFixture(
+                sandboxPayment()
+            );
+
+            assert.match(html, /View Payment Status/);
+            assert.match(html, /View Receipt/);
+            assert.match(html, /Sandbox/);
+            assert.doesNotMatch(html, /Contact administrator/);
+            assert.doesNotMatch(html, /HITPAY-TEST-001/);
+            assert.doesNotMatch(html, / disabled/);
+        }
+    );
+
+    await test(
+        'MH-37',
+        'Pending payment displays status action only',
+        async () => {
+            const html = renderAttendanceFixture(
+                sandboxPayment({
+                    status: 'PENDING_PAYMENT',
+                    checkout_state: 'NOT_STARTED',
+                    receipt_available: false
+                }),
+                'PENDING_PAYMENT'
+            );
+
+            assert.match(html, /View Payment Status/);
+            assert.doesNotMatch(html, /View Receipt/);
+        }
+    );
+
+    await test(
+        'MH-38',
+        'Unverified paid payment cannot display receipt action',
+        async () => {
+            const html = renderAttendanceFixture(
+                sandboxPayment({
+                    receipt_available: false
+                })
+            );
+
+            assert.match(html, /View Payment Status/);
+            assert.doesNotMatch(html, /View Receipt/);
+        }
+    );
+
+    await test(
+        'MH-39',
+        'Invalid order reference displays administrator notice',
+        async () => {
+            const html = renderAttendanceFixture(
+                sandboxPayment({
+                    order_reference: 'GC-TEST-INVALID'
+                })
+            );
+
+            assert.match(html, /Contact administrator/);
+            assert.doesNotMatch(html, /View Payment Status/);
+            assert.doesNotMatch(html, /View Receipt/);
+        }
+    );
+
+    await test(
+        'MH-40',
+        'Free attendance displays no payment actions',
+        async () => {
+            const html = renderAttendanceFixture(
+                null,
+                'FREE'
+            );
+
+            assert.match(html, /Free/);
+            assert.doesNotMatch(html, /View Payment Status/);
+            assert.doesNotMatch(html, /View Receipt/);
+            assert.doesNotMatch(html, /Sandbox/);
+        }
+    );
+
+    await test(
+        'MH-41',
+        'Unavailable status service disables both actions',
+        async () => {
+            const html = renderAttendanceFixture(
+                sandboxPayment(),
+                'PAID',
+                false
+            );
+
+            assert.match(html, /View Payment Status/);
+            assert.match(html, /View Receipt/);
+            assert.match(html, /Status service unavailable/);
+
+            assert.equal(
+                (html.match(/ disabled>/g) || []).length,
+                2
+            );
+        }
+    );
+
+
 // ==========================================================
 // 9. FINAL TEST SUMMARY
 // ==========================================================
@@ -1438,7 +1844,7 @@ async function main() {
 
     console.log('='.repeat(62));
 
-    if (failed > 0 || passed !== 30) {
+    if (failed > 0 || passed !== 41) {
         process.exitCode = 1;
     }
 }

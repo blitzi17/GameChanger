@@ -475,6 +475,7 @@ function invalidateMemberPaymentState() {
   for (const id of [
     'mpay-dues',
     'mpay-tbody',
+    'm-history',
     'm-registered-sessions'
   ]) {
     const element = document.getElementById(id);
@@ -1306,20 +1307,30 @@ sb.auth.onAuthStateChange((event, session) => {
 // MEMBER NAVIGATION
 // ════════════════════════════════════════════════
 function mShowPage(p) {
+  // Preserve existing links to the former payment page.
+  const showPayments = p === 'payments';
+  if (showPayments) p = 'attendance';
   // Career Path now lives inside Session and Attendance (its own tab)
   document.querySelectorAll('#member-app .page').forEach(x=>x.classList.remove('active'));
   document.querySelectorAll('#member-app .nav-item').forEach(x=>x.classList.remove('active'));
   document.getElementById('mp-'+p).classList.add('active');
   const n=document.getElementById('mn-'+p); if(n) n.classList.add('active');
   if (p === 'career') renderSkillTree();
-
   if (p === 'certificates') {
     renderMemberCerts();
     void refreshEcmClaims();
   }
-  const t={home:'Analytical Dashboard',attendance:'Session',career:'Career Path',payments:'Payment Records',certificates:'E-Certificate',profile:'My Profile'};
+
+  const t={home:'Analytical Dashboard',attendance:'Session',career:'Career Path',certificates:'E-Certificate',profile:'My Profile'};
   document.getElementById('m-page-title').textContent = t[p]||p;
   window.scrollTo(0,0);
+
+  if (showPayments) {
+    requestAnimationFrame(() => {
+      document.getElementById('m-session-payments')
+        ?.scrollIntoView({ block: 'start' });
+    });
+  }
 }
 
 // ════════════════════════════════════════════════
@@ -1946,6 +1957,153 @@ function renderRegisteredUpcomingSessions(filterFn) {
   );
 }
 
+
+// MEMBER_ATTENDANCE_PAYMENT_INTEGRATION_V1
+
+function attendancePaymentRegistration(history) {
+  if (!ownsMemberPaymentCache() || !history) return null;
+
+  const registrations = mp().registrations || [];
+
+  if (history.registration_id) {
+    const matches = registrations.filter(r =>
+      r.registration_id === history.registration_id &&
+      (!history.session_id || r.session_id === history.session_id)
+    );
+
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  if (!history.session_id) return null;
+
+  const matches = registrations.filter(r =>
+    r.session_id === history.session_id
+  );
+
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function attendancePaymentTransactions(history) {
+  const registration = attendancePaymentRegistration(history);
+
+  if (!registration) return [];
+
+  return (mp().transactions || []).filter(payment =>
+    payment.registration_id === registration.registration_id &&
+    payment.session_id === registration.session_id
+  );
+}
+
+function attendancePaymentHtml(history) {
+  if (!ownsMemberPaymentCache()) {
+    return '<div class="hp-history-note">Payment information loading.</div>';
+  }
+
+  if (mp().fallback) {
+    return '<div class="hp-history-note">Payment information unavailable.</div>';
+  }
+
+  const registration = attendancePaymentRegistration(history);
+
+  if (!registration) {
+    return '<div class="hp-history-note">See other payment transactions below.</div>';
+  }
+
+  const status = registration.payment_status;
+
+  const label = REG_PAY_LABEL[status] ||
+    ['bg-gr', status || 'Unavailable'];
+
+  const transactions = attendancePaymentTransactions(history);
+
+  const sandboxLabel = transactions.some(
+    payment => isMemberSandboxPayment(payment)
+  ) ? '<span class="hp-history-sandbox">Sandbox</span>' : '';
+
+  const actions = transactions
+    .filter(payment => isMemberHitPayTransaction(payment))
+    .map(payment => memberPaymentHistoryActions(payment))
+    .join('');
+
+  return `<div class="member-attendance-payment">
+    <div class="member-attendance-payment-status">
+      <strong>Payment:</strong>
+      <span class="badge ${label[0]}">${esc(label[1])}</span>
+      ${sandboxLabel}
+      ${actions}
+    </div>
+  </div>`;
+}
+
+function memberAttendanceTransactionIds() {
+  const ids = new Set();
+
+  if (!ownsMemberPaymentCache()) return ids;
+
+  for (const history of md().history || []) {
+    for (const payment of attendancePaymentTransactions(history)) {
+      if (payment.transaction_id) ids.add(payment.transaction_id);
+    }
+  }
+
+  return ids;
+}
+
+
+function memberHistoryPaymentMatches(history) {
+  const status =
+    document.getElementById('mpay-status')?.value || '';
+
+  if (!status) return true;
+
+  const registration = attendancePaymentRegistration(history);
+  const transactions = attendancePaymentTransactions(history);
+
+  return registration?.payment_status === status ||
+    transactions.some(t =>
+      memberPaymentDisplayStatus(t) === status
+    );
+}
+
+function memberOtherPaymentSessionMatches(payment) {
+  const area =
+    document.getElementById('m-hist-area')?.value || '';
+
+  const when =
+    document.getElementById('m-hist-date')?.value || '';
+
+  const session = [
+    ...(md().upcoming || []),
+    ...(md().history || [])
+  ].find(s => s.session_id === payment.session_id);
+
+  if (area && session?.area !== area) return false;
+
+  const date = new Date(
+    session?.start || payment.session_start
+  );
+
+  if (when && !Number.isFinite(date.getTime())) {
+    return false;
+  }
+
+  if (when === 'month') {
+    const now = new Date();
+
+    if (
+      date.getMonth() !== now.getMonth() ||
+      date.getFullYear() !== now.getFullYear()
+    ) return false;
+  }
+
+  if (
+    when === '30' &&
+    Math.abs(Date.now() - date.getTime()) > 30 * 864e5
+  ) return false;
+
+  return true;
+}
+
 function renderMemberAttendance() {
   const next = memberNextSession();
   if (next) {
@@ -1970,7 +2128,9 @@ function renderMemberAttendance() {
 
   setHtml('m-att-recs', renderRecCards(recommendedSessions(10, filter), 'No open sessions match your filters.'));
 
-  const hist = (md().history || []).filter(filter);
+  const hist = (md().history || [])
+    .filter(filter)
+    .filter(memberHistoryPaymentMatches);
   setHtml('m-history', hist.length ? hist.map(h => {
     const a = areaStyle(h.area);
     const pct = h.attendance_pct !== null && h.attendance_pct !== undefined ? ' · ' + Math.round(h.attendance_pct) + '%' : '';
@@ -1983,8 +2143,10 @@ function renderMemberAttendance() {
     else if (h.attendance_status === 'INCOMPLETE') action = '<span class="miss-b" title="Certificate locked. Complete required session criteria first.">Locked - Below 80% Threshold</span>';
     else if (h.attendance_status === 'ABSENT') action = '<span class="miss-b">Absent</span>';
     else { icon = '<div class="m-hst" style="background:var(--yellow-l);color:#B45309;">…</div>'; action = '<span class="badge bg-y">Awaiting attendance sync</span>'; }
-    return `<div class="m-hitem">${icon}<div class="m-hi"><h4>${esc(h.title)}</h4><p>${fmtDate(h.start)} · ${esc(a.short)} · ${esc(h.duration)} min${pct}</p></div><div class="m-ha">${action}</div></div>`;
+    return `<div class="m-hitem">${icon}<div class="m-hi"><h4>${esc(h.title)}</h4><p>${fmtDate(h.start)} · ${esc(a.short)} · ${esc(h.duration)} min${pct}</p></div><div class="m-ha">${action}</div>${attendancePaymentHtml(h)}</div>`;
   }).join('') : emptyState('📋', memberData && (memberData.history || []).length ? 'No sessions match your filters.' : 'No attendance history yet. Sessions you register for will show up here after they end.'));
+
+  renderMemberPayments();
 }
 
 // ── Certificates ──
@@ -4612,7 +4774,7 @@ async function loadMemberPayments() {
   memberPaymentOwnerId = context.userId;
   memberPayments = result;
 
-  renderMemberPayments();
+  renderMemberAttendance();
   updateMemberBadges();
 
   return !result.fallback;
@@ -4939,7 +5101,7 @@ function memberPaymentHistoryActions(payment) {
           onclick="openMemberHitPayHistoryAction(
             '${transactionId}', 'receipt'
           )"${disabled}>
-          View receipt
+          View Receipt
         </button>`
       : '';
 
@@ -4957,7 +5119,7 @@ function memberPaymentHistoryActions(payment) {
       onclick="openMemberHitPayHistoryAction(
         '${transactionId}', 'status'
       )"${disabled}>
-      Check status
+      View Payment Status
     </button>
 
     ${receiptButton}
@@ -5065,7 +5227,8 @@ async function openMemberHitPayHistoryAction(
 
     const handled =
       await GameChangerPaymentUI.openStatus(
-        payment.order_reference
+        payment.order_reference,
+        action
       );
 
     if (
@@ -5156,18 +5319,15 @@ function renderMemberPayments() {
   const loaded = ownsMemberPaymentCache();
   const tx = mp().transactions || [];
   const regs = mp().registrations || [];
-  const paid = memberActualPaidTotal(tx);
   const dues = memberDues();
-  const actualDues = memberActualPaymentDues(dues);
 
-  const due = actualDues.reduce(
-    (a, r) => a + memberPaymentAmount(r.fee),
-    0
+  const pendingTransactions = tx.filter(payment =>
+    isMemberHitPayTransaction(payment) &&
+    ['PENDING_PAYMENT', 'REVIEW_REQUIRED'].includes(
+      memberPaymentDisplayStatus(payment)
+    ) &&
+    !payment.registration_id
   );
-  setText('mpay-paid', loaded ? fmtMoney(paid) : '—');
-  setText('mpay-due', loaded ? fmtMoney(due) : '—');
-  setText('mpay-due-lbl', loaded ? `Awaiting Payment (${actualDues.length})` : 'Awaiting Payment');
-  setText('mpay-count', loaded ? fmtInt(tx.length) : '—');
 
   setHtml('mpay-dues', dues.length ? dues.map(r => {
 
@@ -5209,19 +5369,86 @@ function renderMemberPayments() {
     const btn = memberPayments?.fallback ? '' : `<button class="btn btn-xs ${pending ? 'btn-ghost' : 'btn-primary'}" onclick="openSubmitPayment('${esc(r.session_id)}')">${pending ? 'Edit' : 'Submit payment'}</button>`;
     return `<div class="m-hitem"><div class="m-hst" style="background:var(--yellow-l);color:#B45309;">₱</div><div class="m-hi"><h4>${esc(r.session)}</h4><p>${fmtDate(r.start)} · ${fmtTime(r.start)} · ${fmtMoney(r.fee)}</p>${note}</div><div class="m-ha" style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;"><span class="badge ${pending ? 'bg-y' : 'bg-r'}">${pending ? '⏳ Waiting for confirmation' : 'Unpaid'}</span>${btn}</div></div>`;
   }).join('') + `<div style="font-size:12px;color:var(--t3);margin-top:10px;line-height:1.6;">Complete admission payments through HitPay. Your registration and receipt are confirmed automatically after successful payment verification.</div>`
-    : emptyState('✅', loaded ? 'Nothing to pay right now.' : 'Loading…'));
+    : pendingTransactions.length
+      ? ''
+      : emptyState('✅',
+          mp().fallback
+            ? 'Payment information unavailable.'
+            : loaded
+              ? 'Nothing to pay right now.'
+              : 'Loading…'));
+
+  if (pendingTransactions.length) {
+    const container = document.getElementById('mpay-dues');
+
+    if (container) {
+      container.insertAdjacentHTML('beforeend',
+        pendingTransactions.map(payment => {
+          const status = memberPaymentDisplayStatus(payment);
+
+          const session = (md().upcoming || []).find(s =>
+            s.session_id === payment.session_id
+          );
+
+          const canContinue =
+            status === 'PENDING_PAYMENT' &&
+            !!session &&
+            ['Upcoming', 'Live'].includes(session.session_status || session.status) &&
+            Number.isFinite(Date.parse(session.end)) &&
+            Date.parse(session.end) > Date.now() &&
+            isMemberPaymentTransactionId(payment.session_id);
+
+          return `<div class="member-pending-transaction">
+            <div>
+              <strong>${esc(payment.session || 'Training session')}</strong>
+              <div>${fmtMoney(memberPaymentAmount(payment.amount))}</div>
+              ${memberPaymentStatusBadge(payment)}
+              ${isMemberSandboxPayment(payment)
+                ? '<div class="hp-history-note">Test amount</div>'
+                : ''}
+            </div>
+            <div class="hp-history-actions">
+              ${canContinue
+                ? `<button type="button" class="btn btn-primary btn-xs"
+                    onclick="openSessionView('${payment.session_id}')">
+                    Continue Payment
+                  </button>`
+                : ''}
+              ${memberPaymentHistoryActions(payment)}
+            </div>
+          </div>`;
+        }).join('')
+      );
+    }
+  }
 
   const st =
     document.getElementById('mpay-status')?.value || '';
 
   const q = (
-    document.getElementById('mpay-search')?.value || ''
+    document.getElementById('m-hist-search')?.value || ''
   ).trim().toLowerCase();
 
-  const list = tx.filter(t =>
-    (!st || memberPaymentDisplayStatus(t) === st) &&
-    memberPaymentMatchesSearch(t, q)
+  const attendanceIds = memberAttendanceTransactionIds();
+
+  const otherTransactions = tx.filter(t =>
+    !attendanceIds.has(t.transaction_id)
   );
+
+  const list = otherTransactions.filter(t =>
+    (!st || memberPaymentDisplayStatus(t) === st) &&
+    memberPaymentMatchesSearch(t, q) &&
+    memberOtherPaymentSessionMatches(t)
+  );
+
+  const section = document.getElementById('m-other-payments');
+
+  if (section) {
+    section.hidden =
+      loaded &&
+      !mp().fallback &&
+      otherTransactions.length === 0;
+  }
 
   setHtml(
     'mpay-tbody',
@@ -5234,7 +5461,7 @@ function renderMemberPayments() {
             : !loaded
               ? 'Loading payment history…'
               : tx.length
-                ? 'No payments match your filters.'
+                ? 'No other payment transactions match your filters.'
                 : 'No payments yet.'
         )
   );
@@ -5265,40 +5492,6 @@ const NAV_PEEK = {
     return { icon: '📅', title: 'Session', body: peekRows([['Upcoming sessions', fmtInt((d.upcoming || []).length)], ['Registered', fmtInt((d.upcoming || []).filter(s => s.is_registered).length)], ['Attended / missed', `${fmtInt(st.attended)} / ${fmtInt(st.missed)}`]]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)} ${fmtTime(n.start)}</div>` : '<div class="pk-note">No upcoming sessions yet.</div>') }; },
   'mn-career': () => { const d = md(), nodes = d.skill_tree || [], act = nodes.filter(x => x.status === 'IN_PROGRESS');
     return { icon: '🗺', title: 'Career Path', body: nodes.length ? peekRows([['Mastery level', masteryDisplay(d.me?.mastery_level)], ['Completed', `${nodes.filter(x => x.status === 'COMPLETED').length} of ${nodes.length}`, 'ok'], ['In progress', fmtInt(act.length)], ['Locked', fmtInt(nodes.filter(x => x.status === 'LOCKED').length)]]) + (act[0] ? `<div class="pk-note">Working on: ${esc(act[0].title)} · ${Math.round(act[0].progress)}%</div>` : '') : '<div class="pk-note">Your career path will appear here once it is set up.</div>' }; },
-  'mn-payments': () => {
-    const tx = mp().transactions || [];
-
-    const dues = memberActualPaymentDues(
-      memberDues()
-    );
-
-    const due = dues.reduce(
-      (a, r) => a + memberPaymentAmount(r.fee),
-      0
-    );
-
-    return {
-      icon: '💳',
-      title: 'Payment Records',
-      body: peekRows([
-        [
-          'Awaiting payment',
-          dues.length
-            ? `${dues.length} · ${fmtMoney(due)}`
-            : 'None',
-          dues.length ? 'warn' : 'ok'
-        ],
-        [
-          'Total paid',
-          fmtMoney(memberActualPaidTotal(tx))
-        ],
-        [
-          'Transactions',
-          fmtInt(tx.length)
-        ]
-      ])
-    };
-  },
   'mn-certificates': () => { const c = md().certificates || [];
     return { icon: '🏆', title: 'E-Certificate', body: peekRows([['Earned', fmtInt(c.length)], ['Being prepared', fmtInt(c.filter(x => x.status !== 'ISSUED').length)]]) + (c[0] ? `<div class="pk-note">Latest: ${esc(c[0].title)} · ${fmtDateShort(c[0].issued_at)}</div>` : '<div class="pk-note">Attend ≥80% of a session to earn one.</div>') }; },
   // ── admin / super admin
@@ -5887,98 +6080,133 @@ async function exportOwnedMemberPayments() {
 
   if (
     !context ||
+    !memberData ||
     !ownsMemberPaymentCache() ||
-    memberPayments?.fallback
+    mp().fallback
   ) {
-    showToast(
-      'Payment history is not available for export.',
-      'info'
-    );
-
+    showToast('Session records are unavailable for export.', 'info');
     return false;
   }
 
   if (
     !await verifyMemberPaymentContext(context) ||
-    !ownsMemberPaymentCache()
-  ) {
-    return false;
-  }
-
-  const transactions = mp().transactions;
-
-  if (!transactions.length) {
-    showToast(
-      'There is no data to export yet.',
-      'info'
-    );
-
-    return false;
-  }
+    !isCurrentMemberPaymentContext(context) ||
+    !ownsMemberPaymentCache() ||
+    !memberData ||
+    mp().fallback
+  ) return false;
 
   const headers = [
     'Session',
+    'Session Date',
+    'Area',
+    'Duration (min)',
+    'Attendance %',
+    'Attendance Status',
+    'Certificate',
+    'Registration Payment Status',
+    'Transaction ID',
     'Amount',
-    'Method',
-    'Date',
-    'Reference',
-    'Status',
     'Currency',
+    'Payment Method',
+    'Payment Date',
+    'Payment Status',
+    'Payment Reference',
     'Payment Provider',
     'Environment',
     'Order Reference',
     'Reconciliation Required'
   ];
 
-  const rows = transactions.map(t => {
-    const sandbox = isMemberSandboxPayment(t);
+  const rows = [];
+  const included = new Set();
 
-    const provider = isMemberHitPayTransaction(t)
-      ? 'HitPay'
-      : t.payment_provider || 'Legacy';
+  function makeRow(h, r, t) {
+    const environment = !t ? '' :
+      isMemberSandboxPayment(t)
+        ? 'SANDBOX - TEST ONLY'
+        : isMemberHitPayTransaction(t)
+          ? 'UNCONFIRMED'
+          : 'ORDINARY';
 
-    const environment = sandbox
-      ? 'SANDBOX - TEST ONLY'
-      : isMemberHitPayTransaction(t)
-        ? 'UNCONFIRMED'
-        : 'ORDINARY';
+    const sessionDate =
+      h?.start || t?.session_start || r?.start;
 
     return [
-      t.session || '',
-      memberPaymentAmount(t.amount),
-      CHANNEL_LABEL[t.channel] || t.channel || '',
-      fmtDate(t.date),
-      t.reference || '',
-      memberPaymentDisplayStatus(t),
-      t.currency || '',
-      provider,
+      h?.title || t?.session || r?.session || '',
+      sessionDate ? fmtDate(sessionDate) : '',
+      h?.area || '',
+      h?.duration ?? '',
+      h?.attendance_pct ?? '',
+      h?.attendance_status || '',
+      h ? (h.certificate_id ? 'Yes' : 'No') : '',
+      r?.payment_status || '',
+      t?.transaction_id || '',
+      t ? memberPaymentAmount(t.amount) : '',
+      t?.currency || '',
+      t ? (CHANNEL_LABEL[t.channel] || t.channel || '') : '',
+      t?.date ? fmtDate(t.date) : '',
+      t ? memberPaymentDisplayStatus(t) : '',
+      t?.reference || '',
+      t ? (t.payment_provider || 'Legacy') : '',
       environment,
-      t.order_reference || '',
-      memberPaymentDisplayStatus(t) ===
-        'REVIEW_REQUIRED'
-          ? 'Yes'
-          : 'No'
+      t?.order_reference || '',
+      t ? (
+        memberPaymentDisplayStatus(t) === 'REVIEW_REQUIRED'
+          ? 'Yes' : 'No'
+      ) : ''
     ].map(safeMemberPaymentCSVValue);
-  });
+  }
+
+  for (const h of md().history || []) {
+    const registration = attendancePaymentRegistration(h);
+
+    const transactions = attendancePaymentTransactions(h)
+      .filter(t => !included.has(t.transaction_id));
+
+    if (!transactions.length) {
+      rows.push(makeRow(h, registration, null));
+      continue;
+    }
+
+    for (const t of transactions) {
+      rows.push(makeRow(h, registration, t));
+      included.add(t.transaction_id);
+    }
+  }
+
+  for (const t of mp().transactions || []) {
+    if (included.has(t.transaction_id)) continue;
+
+    const registration = (mp().registrations || []).find(r =>
+      r.registration_id === t.registration_id &&
+      r.session_id === t.session_id
+    );
+
+    rows.push(makeRow(null, registration, t));
+    included.add(t.transaction_id);
+  }
+
+  if (!rows.length) {
+    showToast('There is no data to export yet.', 'info');
+    return false;
+  }
 
   if (
     !isCurrentMemberPaymentContext(context) ||
     !ownsMemberPaymentCache()
-  ) {
-    return false;
-  }
+  ) return false;
 
-  const today =
-    new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
 
   downloadCSV(
-    `my-payments-${today}.csv`,
+    `my-session-records-${today}.csv`,
     headers,
     rows
   );
 
   showToast(
-    `Exported ${rows.length} payment record(s).`,
+    `Exported ${rows.length} session record(s).`,
     'success'
   );
 
@@ -5989,19 +6217,18 @@ async function exportOwnedMemberPayments() {
 function handleExport(what) {
   const today = new Date().toISOString().slice(0, 10);
   let file, headers, rows;
-  if (what === 'my payments') {
+  if (
+    ['my session records', 'my payments',
+     'attendance history', 'all attendance records'].includes(what)
+  ) {
     return exportOwnedMemberPayments().catch(() => {
       showToast(
-        'Unable to export payment records.',
+        'Unable to export session records.',
         'error'
       );
 
       return false;
     });
-  } else if (what === 'attendance history' || what === 'all attendance records') {
-    file = `my-attendance-${today}.csv`;
-    headers = ['Session', 'Date', 'Area', 'Duration (min)', 'Attendance %', 'Status', 'Certificate'];
-    rows = (md().history || []).map(h => [h.title, fmtDate(h.start), h.area, h.duration, h.attendance_pct ?? '', h.attendance_status, h.certificate_id ? 'Yes' : 'No']);
   } else if (what === 'member CSV') {
     file = `members-${today}.csv`;
     headers = ['Member ID', 'Name', 'Email', 'Province', 'Expertise', 'Company', 'Position', 'Level', 'Status', 'Attendance %', 'Certificates', 'Registered'];
@@ -6085,8 +6312,26 @@ function showBadge(id, value) {
 }
 function updateMemberBadges() {
   showBadge('m-bell-dot', notificationItems('member').length > 0);
-  const dues = memberPayments ? memberDues().length : 0;
-  showBadge('m-nb-pay', dues ? String(dues) : '');
+  const dueSessions = new Set(
+    memberDues().map(r => r.session_id).filter(Boolean)
+  );
+
+  for (const payment of mp().transactions || []) {
+    if (
+      isMemberHitPayTransaction(payment) &&
+      ['PENDING_PAYMENT', 'REVIEW_REQUIRED'].includes(
+        memberPaymentDisplayStatus(payment)
+      ) &&
+      payment.session_id
+    ) {
+      dueSessions.add(payment.session_id);
+    }
+  }
+
+  showBadge(
+    'm-nb-pay',
+    dueSessions.size ? String(dueSessions.size) : ''
+  );
 }
 function updateAdminBadges() {
   const o = ad().overview || {};
