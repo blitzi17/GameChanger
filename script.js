@@ -475,6 +475,7 @@ function invalidateMemberPaymentState() {
   for (const id of [
     'mpay-dues',
     'mpay-tbody',
+    'm-history',
     'm-registered-sessions'
   ]) {
     const element = document.getElementById(id);
@@ -943,14 +944,95 @@ async function saveNewPassword() {
 let registrationInProgress = false;
 
 const registrationPolicies = {
-  terms: {
-    title: 'Terms and Conditions',
-    content: 'By registering for GameChanger, you agree to provide accurate information, use the platform responsibly, respect other members, and follow the guidelines for training sessions, attendance, payments, and certificate issuance.'
+  "terms": {
+    "title": "Terms and Conditions",
+    "sections": [
+      {
+        "heading": "1. Purpose and Scope",
+        "text": "GameChanger is a training and professional development platform for HR Calabarzon. It supports member account management, training sessions, registration, attendance monitoring, payments, Career Path progression, and certificate issuance. These terms govern the responsible use of the platform."
+      },
+      {
+        "heading": "2. Account Registration and Responsibilities",
+        "text": "Members must provide accurate and current personal and professional information during registration. Members are responsible for protecting their login credentials and must not share their accounts or impersonate another person. Suspected unauthorized account activity should be reported to the platform administrator."
+      },
+      {
+        "heading": "3. Acceptable Use",
+        "text": "Users must respect other members, administrators, and training facilitators. Unauthorized access, fraudulent transactions, manipulation of attendance records, misuse of certificates, harassment, and attempts to bypass platform restrictions are prohibited."
+      },
+      {
+        "heading": "4. Training Registration and Participation",
+        "text": "Training participation is subject to session availability, registration requirements, capacity limits, schedules, and applicable eligibility conditions. Members are responsible for reviewing session details before registering and following the instructions provided by training organizers."
+      },
+      {
+        "heading": "5. Payments and Transaction Verification",
+        "text": "Certain training sessions may require an admission fee. Payments processed through HitPay are subject to transaction verification. A pending or unsuccessful payment does not establish confirmed paid registration. Members should review payment details before proceeding. Cancellation and refund concerns must be referred to the authorized organizer under the applicable session and payment policies."
+      },
+      {
+        "heading": "6. Attendance and Career Path Progression",
+        "text": "Career Path progression is based on qualifying verified attendance and applicable training requirements. Payment or registration alone does not establish attendance or mastery. Members must satisfy the required attendance threshold and complete the necessary sessions within each expertise area to unlock succeeding mastery tiers."
+      },
+      {
+        "heading": "7. Certificate Eligibility and Issuance",
+        "text": "Certificates are subject to verified attendance, registration eligibility, and applicable completion requirements. Members must not alter, misrepresent, or misuse issued certificates. Certificate availability depends on the applicable issuance and verification process."
+      },
+      {
+        "heading": "8. Account Restrictions and Administration",
+        "text": "Authorized administrators may manage account status and platform access according to organizational policies. Accounts may be restricted, suspended, or archived when appropriate. Administrative access is governed by assigned roles and permissions."
+      },
+      {
+        "heading": "9. Platform Availability and Changes",
+        "text": "GameChanger may experience maintenance, technical interruptions, or limitations involving external service providers. Training schedules, features, and policies may be updated when necessary. Users should review applicable notices and current policies."
+      },
+      {
+        "heading": "10. Questions and Support",
+        "text": "Questions concerning accounts, training sessions, payments, attendance, Career Path progression, certificates, or these terms should be directed to the authorized HR Calabarzon platform administrator or designated organizational representative."
+      }
+    ]
   },
-
-  privacy: {
-    title: 'Data Privacy Policy',
-    content: 'GameChanger collects personal and professional information for account management, training registration, attendance tracking, payment records, and certificate issuance. This information is intended for authorized platform operations. Members may contact the platform administrator regarding their personal information and privacy concerns.'
+  "privacy": {
+    "title": "Data Privacy Policy",
+    "sections": [
+      {
+        "heading": "1. Purpose and Scope",
+        "text": "This policy describes how personal information may be processed through GameChanger to support HR Calabarzon training and professional development activities. It is intended to promote transparency and responsible handling of personal information in accordance with applicable Philippine privacy requirements."
+      },
+      {
+        "heading": "2. Information Collected",
+        "text": "The platform processes information provided during registration and profile management, including names, email addresses, contact information, province, company, department, position, and assigned expertise. Account identifiers, authentication information, registration records, attendance records, payment references, Career Path progress, and certificate records may also be processed."
+      },
+      {
+        "heading": "3. Purposes of Processing",
+        "text": "Information is processed to establish and manage accounts, authenticate users, administer training sessions, verify registration and payment eligibility, monitor attendance, calculate Career Path progression, issue certificates, support authorized reporting, and maintain platform operations."
+      },
+      {
+        "heading": "4. Payment Information",
+        "text": "For paid training sessions, GameChanger uses HitPay to facilitate payment processing. Relevant transaction references, amounts, payment statuses, and verification records may be maintained for registration and administrative purposes. Payment information submitted directly to the payment provider is subject to that provider's applicable privacy and security practices."
+      },
+      {
+        "heading": "5. Zoom and Attendance Information",
+        "text": "Training sessions may use Zoom. Information associated with meeting participation, participant identity, attendance duration, and session completion may be processed to verify attendance and determine eligibility for Career Path progression and certificates. Zoom services are also subject to their applicable privacy policies."
+      },
+      {
+        "heading": "6. Career Path and Certificate Records",
+        "text": "Verified training participation may contribute to Career Path progression within the relevant expertise area. Completion and certificate records may be maintained to support professional development, certificate issuance, verification, and authorized administrative reporting."
+      },
+      {
+        "heading": "7. Access and Service Providers",
+        "text": "Personal information may be accessed by authorized personnel according to their assigned responsibilities and permissions. GameChanger uses service providers such as Supabase, Vercel, HitPay, and Zoom for applicable platform operations. Information may be processed by these providers as necessary to deliver their respective services."
+      },
+      {
+        "heading": "8. Data Protection and Retention",
+        "text": "The platform uses authentication and role-based access controls to help restrict unauthorized access. No electronic system can guarantee absolute security. Personal information should be retained only as necessary for legitimate operational purposes and applicable obligations, subject to approved organizational retention and disposal policies."
+      },
+      {
+        "heading": "9. Data Subject Rights",
+        "text": "Subject to applicable requirements and limitations under the Philippine Data Privacy Act of 2012 (Republic Act No. 10173), individuals may have rights to be informed, access their personal information, request correction, object to certain processing, request erasure or blocking where applicable, exercise data portability, seek damages, and lodge a complaint with the National Privacy Commission."
+      },
+      {
+        "heading": "10. Privacy Inquiries and Policy Updates",
+        "text": "Members may direct privacy inquiries, correction requests, and concerns regarding personal information to the authorized platform administrator or designated organizational privacy representative. This policy may be updated to reflect changes in platform operations, organizational requirements, or applicable law."
+      }
+    ]
   }
 };
 
@@ -993,12 +1075,29 @@ function openRegistrationPolicy(type) {
   document.getElementById('r-policy-title').textContent =
     policy.title;
 
-  document.getElementById('r-policy-content').textContent =
-    policy.content;
+  const content = document.getElementById('r-policy-content');
+
+  content.replaceChildren();
+
+  policy.sections.forEach(section => {
+    const article = document.createElement('section');
+    article.className = 'registration-policy-section';
+
+    const heading = document.createElement('h3');
+    heading.textContent = section.heading;
+
+    const paragraph = document.createElement('p');
+    paragraph.textContent = section.text;
+
+    article.append(heading, paragraph);
+    content.appendChild(article);
+  });
 
   const dialog = document.getElementById('r-policy-dialog');
 
   if (!dialog.open) dialog.showModal();
+
+  content.scrollTop = 0;
 }
 
 function closeRegistrationPolicy() {
@@ -1208,20 +1307,30 @@ sb.auth.onAuthStateChange((event, session) => {
 // MEMBER NAVIGATION
 // ════════════════════════════════════════════════
 function mShowPage(p) {
+  // Preserve existing links to the former payment page.
+  const showPayments = p === 'payments';
+  if (showPayments) p = 'attendance';
   // Career Path now lives inside Session and Attendance (its own tab)
   document.querySelectorAll('#member-app .page').forEach(x=>x.classList.remove('active'));
   document.querySelectorAll('#member-app .nav-item').forEach(x=>x.classList.remove('active'));
   document.getElementById('mp-'+p).classList.add('active');
   const n=document.getElementById('mn-'+p); if(n) n.classList.add('active');
   if (p === 'career') renderSkillTree();
-
   if (p === 'certificates') {
     renderMemberCerts();
     void refreshEcmClaims();
   }
-  const t={home:'Analytical Dashboard',attendance:'Session',career:'Career Path',payments:'Payment Records',certificates:'E-Certificate',profile:'My Profile'};
+
+  const t={home:'Analytical Dashboard',attendance:'Session',career:'Career Path',certificates:'E-Certificate',profile:'My Profile'};
   document.getElementById('m-page-title').textContent = t[p]||p;
   window.scrollTo(0,0);
+
+  if (showPayments) {
+    requestAnimationFrame(() => {
+      document.getElementById('m-session-payments')
+        ?.scrollIntoView({ block: 'start' });
+    });
+  }
 }
 
 // ════════════════════════════════════════════════
@@ -1456,6 +1565,15 @@ function sessionsNeededFor80(attended, missed) {
   return Math.max(n, 0);
 }
 
+// Display Career Path-derived mastery consistently.
+function masteryDisplay(level) {
+  return {
+    Entry: 'Entry',
+    Mid: 'Intermediate',
+    Master: 'Mastery'
+  }[level] || '—';
+}
+
 function renderMemberHome() {
   const d = md(), st = d.stats || {}, me = d.me || {};
   const attended = Number(st.attended || 0), missed = Number(st.missed || 0);
@@ -1489,7 +1607,7 @@ function renderMemberHome() {
   const active = nodes.filter(n => n.status === 'IN_PROGRESS');
   const areasWithNodes = [...new Set(nodes.map(n => n.area))];
   const activeAreas = new Set([...done, ...active].map(n => n.area));
-  setText('m-cp-level', (me.mastery_level || '—').toUpperCase());
+  setText('m-cp-level', masteryDisplay(me.mastery_level).toUpperCase());
   setText('m-cp-tracks', nodes.length ? `${activeAreas.size} of ${areasWithNodes.length} tracks active` : 'No tracks yet');
   const preview = [...done.slice(0, 1), ...active.slice(0, 1), ...nodes.filter(n => n.status === 'LOCKED').slice(0, 3)].slice(0, 3);
   setHtml('m-cp-list', preview.length ? preview.map(n => {
@@ -1529,7 +1647,7 @@ function renderMemberHome() {
 
   // stat row
   setText('m-st-attended', memberData ? fmtInt(attended) : '—');
-  setText('m-st-level', me.mastery_level ? '🏅 ' + me.mastery_level : '—');
+  setText('m-st-level', me.mastery_level ? '🏅 ' + masteryDisplay(me.mastery_level) : '—');
   setText('m-st-certs', memberData ? fmtInt(st.certificates) : '—');
   const rk = st.province_rank;
   setText('m-st-rank', rk && rk.rank ? '#' + rk.rank : '—');
@@ -1839,6 +1957,153 @@ function renderRegisteredUpcomingSessions(filterFn) {
   );
 }
 
+
+// MEMBER_ATTENDANCE_PAYMENT_INTEGRATION_V1
+
+function attendancePaymentRegistration(history) {
+  if (!ownsMemberPaymentCache() || !history) return null;
+
+  const registrations = mp().registrations || [];
+
+  if (history.registration_id) {
+    const matches = registrations.filter(r =>
+      r.registration_id === history.registration_id &&
+      (!history.session_id || r.session_id === history.session_id)
+    );
+
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  if (!history.session_id) return null;
+
+  const matches = registrations.filter(r =>
+    r.session_id === history.session_id
+  );
+
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function attendancePaymentTransactions(history) {
+  const registration = attendancePaymentRegistration(history);
+
+  if (!registration) return [];
+
+  return (mp().transactions || []).filter(payment =>
+    payment.registration_id === registration.registration_id &&
+    payment.session_id === registration.session_id
+  );
+}
+
+function attendancePaymentHtml(history) {
+  if (!ownsMemberPaymentCache()) {
+    return '<div class="hp-history-note">Payment information loading.</div>';
+  }
+
+  if (mp().fallback) {
+    return '<div class="hp-history-note">Payment information unavailable.</div>';
+  }
+
+  const registration = attendancePaymentRegistration(history);
+
+  if (!registration) {
+    return '<div class="hp-history-note">See other payment transactions below.</div>';
+  }
+
+  const status = registration.payment_status;
+
+  const label = REG_PAY_LABEL[status] ||
+    ['bg-gr', status || 'Unavailable'];
+
+  const transactions = attendancePaymentTransactions(history);
+
+  const sandboxLabel = transactions.some(
+    payment => isMemberSandboxPayment(payment)
+  ) ? '<span class="hp-history-sandbox">Sandbox</span>' : '';
+
+  const actions = transactions
+    .filter(payment => isMemberHitPayTransaction(payment))
+    .map(payment => memberPaymentHistoryActions(payment))
+    .join('');
+
+  return `<div class="member-attendance-payment">
+    <div class="member-attendance-payment-status">
+      <strong>Payment:</strong>
+      <span class="badge ${label[0]}">${esc(label[1])}</span>
+      ${sandboxLabel}
+      ${actions}
+    </div>
+  </div>`;
+}
+
+function memberAttendanceTransactionIds() {
+  const ids = new Set();
+
+  if (!ownsMemberPaymentCache()) return ids;
+
+  for (const history of md().history || []) {
+    for (const payment of attendancePaymentTransactions(history)) {
+      if (payment.transaction_id) ids.add(payment.transaction_id);
+    }
+  }
+
+  return ids;
+}
+
+
+function memberHistoryPaymentMatches(history) {
+  const status =
+    document.getElementById('mpay-status')?.value || '';
+
+  if (!status) return true;
+
+  const registration = attendancePaymentRegistration(history);
+  const transactions = attendancePaymentTransactions(history);
+
+  return registration?.payment_status === status ||
+    transactions.some(t =>
+      memberPaymentDisplayStatus(t) === status
+    );
+}
+
+function memberOtherPaymentSessionMatches(payment) {
+  const area =
+    document.getElementById('m-hist-area')?.value || '';
+
+  const when =
+    document.getElementById('m-hist-date')?.value || '';
+
+  const session = [
+    ...(md().upcoming || []),
+    ...(md().history || [])
+  ].find(s => s.session_id === payment.session_id);
+
+  if (area && session?.area !== area) return false;
+
+  const date = new Date(
+    session?.start || payment.session_start
+  );
+
+  if (when && !Number.isFinite(date.getTime())) {
+    return false;
+  }
+
+  if (when === 'month') {
+    const now = new Date();
+
+    if (
+      date.getMonth() !== now.getMonth() ||
+      date.getFullYear() !== now.getFullYear()
+    ) return false;
+  }
+
+  if (
+    when === '30' &&
+    Math.abs(Date.now() - date.getTime()) > 30 * 864e5
+  ) return false;
+
+  return true;
+}
+
 function renderMemberAttendance() {
   const next = memberNextSession();
   if (next) {
@@ -1863,7 +2128,9 @@ function renderMemberAttendance() {
 
   setHtml('m-att-recs', renderRecCards(recommendedSessions(10, filter), 'No open sessions match your filters.'));
 
-  const hist = (md().history || []).filter(filter);
+  const hist = (md().history || [])
+    .filter(filter)
+    .filter(memberHistoryPaymentMatches);
   setHtml('m-history', hist.length ? hist.map(h => {
     const a = areaStyle(h.area);
     const pct = h.attendance_pct !== null && h.attendance_pct !== undefined ? ' · ' + Math.round(h.attendance_pct) + '%' : '';
@@ -1876,8 +2143,10 @@ function renderMemberAttendance() {
     else if (h.attendance_status === 'INCOMPLETE') action = '<span class="miss-b" title="Certificate locked. Complete required session criteria first.">Locked - Below 80% Threshold</span>';
     else if (h.attendance_status === 'ABSENT') action = '<span class="miss-b">Absent</span>';
     else { icon = '<div class="m-hst" style="background:var(--yellow-l);color:#B45309;">…</div>'; action = '<span class="badge bg-y">Awaiting attendance sync</span>'; }
-    return `<div class="m-hitem">${icon}<div class="m-hi"><h4>${esc(h.title)}</h4><p>${fmtDate(h.start)} · ${esc(a.short)} · ${esc(h.duration)} min${pct}</p></div><div class="m-ha">${action}</div></div>`;
+    return `<div class="m-hitem">${icon}<div class="m-hi"><h4>${esc(h.title)}</h4><p>${fmtDate(h.start)} · ${esc(a.short)} · ${esc(h.duration)} min${pct}</p></div><div class="m-ha">${action}</div>${attendancePaymentHtml(h)}</div>`;
   }).join('') : emptyState('📋', memberData && (memberData.history || []).length ? 'No sessions match your filters.' : 'No attendance history yet. Sessions you register for will show up here after they end.'));
+
+  renderMemberPayments();
 }
 
 // ── Certificates ──
@@ -2459,7 +2728,7 @@ function renderMemberProfile() {
   const d = md(), me = d.me || {}, st = d.stats || {};
   const attended = Number(st.attended || 0), missed = Number(st.missed || 0);
   const rate = attended + missed > 0 ? Number(st.rate || 0) : null;
-  setText('m-prof-level', me.mastery_level ? `${me.mastery_level} Level` : '—');
+  setText('m-prof-level', masteryDisplay(me.mastery_level));
   setText('m-prof-att', fmtPct(rate));
   const bar = document.getElementById('m-prof-att-bar'); if (bar) bar.style.width = (rate || 0) + '%';
   setText('m-prof-sessions', memberData ? fmtInt(attended) : '—');
@@ -3044,12 +3313,32 @@ function fillAdminSelects() {
   };
   fill('a-mem-province', d.provinces || [], 'All Provinces');
   fill('a-mem-level', ['Entry', 'Mid', 'Master'], 'All Levels');
+
+  // Keep internal mastery values while displaying Career Path labels.
+  Array.from(document.getElementById('a-mem-level').options)
+    .forEach(option => {
+      if (option.value) {
+        option.textContent = masteryDisplay(option.value);
+      }
+    });
   fill('acs-area', d.areas || [], null);
   fill('a-sess-area', d.areas || [], 'All Areas');
   fillReportSelects();
   const roleSel = document.getElementById('a-mem-role'); if (roleSel) roleSel.style.display = isSuperAdmin() ? '' : 'none';
-  const withRegs = (d.sessions || []).filter(s => Number(s.registered) > 0);
-  fill('a-cert-filter', withRegs.map(s => s.session_id), 'All Sessions', id => { const s = withRegs.find(x => x.session_id === id); return `${s.title} · ${fmtDateShort(s.start)}`; });
+  const certificateAreas = [...new Set([
+    ...(d.areas || []),
+    ...(d.sessions || [])
+      .filter(s => s.status !== 'Draft')
+      .map(s => s.area)
+  ].filter(Boolean))].sort((a, b) =>
+    String(a).localeCompare(String(b))
+  );
+
+  fill(
+    'a-cert-area',
+    certificateAreas,
+    'All Areas of Expertise'
+  );
   const paySessions = [...new Map((d.payments || []).filter(p => p.session_id).map(p => [p.session_id, p.session])).entries()];
   fill('a-pay-session', paySessions.map(x => x[0]), 'All Sessions', id => (paySessions.find(x => x[0] === id) || [, id])[1]);
 }
@@ -3119,7 +3408,7 @@ function renderMembersTable() {
       <td style="color:var(--t3);font-size:12px;">${esc(m.member_id || '—')}</td>
       <td>${esc(m.province || '—')}</td>
       <td>${m.expertise ? areaBadge(m.expertise) : '—'}</td>
-      <td><span class="badge ${levelBadge[m.level] || 'bg-gr'}">${esc(m.level)}</span></td>
+      <td><span class="badge ${levelBadge[m.level] || 'bg-gr'}">${esc(masteryDisplay(m.level))}</span></td>
       <td>${rate == null ? '<span style="font-size:12px;color:var(--t3);">No data</span>' : `<div style="display:flex;align-items:center;gap:7px;"><div class="prog" style="width:55px;"><div class="prog-f" style="width:${rate}%;background:${rate >= 80 ? 'var(--green)' : rate >= 70 ? 'var(--red)' : 'var(--yellow)'};"></div></div><span style="font-size:12px;">${rate}%</span></div>`}</td>
       <td>${fmtInt(m.certificates)}</td>
       <td><span class="badge ${m.archived ? 'bg-gr' : m.status === 'Active' ? 'bg-g' : m.status === 'Suspended' ? 'bg-r' : 'bg-y'}">${m.archived ? '🗄 Archived' : esc(m.status)}</span></td>
@@ -3141,7 +3430,7 @@ function handleViewMember(userId) {
   setHtml('a-md-body', [
     ['Account type', { member: 'Member', admin: 'Admin', super_admin: 'Super Admin' }[m.role] || 'Member'],
     ['Member ID', m.member_id], ['Email', m.email + (m.email_confirmed ? ' ✓' : ' (not confirmed)')], ['Province', m.province],
-    ['Phone', m.phone], ['Company', m.company], ['Department', m.department], ['Position', m.position], ['Expertise', m.expertise], ['Level', m.level],
+    ['Phone', m.phone], ['Company', m.company], ['Department', m.department], ['Position', m.position], ['Expertise', m.expertise], ['Level', masteryDisplay(m.level)],
     ['Status', m.archived ? `Archived ${fmtDate(m.archived_at)}` : m.status],
     ['Sessions', `${fmtInt(att.registered)} registered · ${fmtInt(att.attended)} attended`], ['Certificates', fmtInt(m.certificates)],
     ['Registered', fmtDate(m.registered_at)], ['Last sign-in', m.last_sign_in ? `${fmtDate(m.last_sign_in)} ${fmtTime(m.last_sign_in)}` : 'Never']
@@ -3291,7 +3580,17 @@ function goToAttendance(sessionId) {
   const s = (ad().sessions || []).find(x => x.session_id === sessionId);
   if (s && !Number(s.log_count)) { aOpenSync(sessionId); return; }     // not synced yet → sync tab
   aShowPage('attendance');
-  const f = document.getElementById('a-cert-filter'); if (f && [...f.options].some(o => o.value === sessionId)) { f.value = sessionId; renderAdminCertificates(); }
+  if (!s || s.status === 'Draft') return;
+
+  const area = document.getElementById('a-cert-area');
+  const search = document.getElementById('a-cert-search');
+  const exact = document.getElementById('a-cert-session-id');
+
+  if (area) area.value = s.area || '';
+  if (search) search.value = s.title || '';
+  if (exact) exact.value = s.session_id;
+
+  renderAdminCertificates();
 }
 function copyZoomLink(sessionId) {
   const s = (ad().sessions || []).find(x => x.session_id === sessionId);
@@ -3681,16 +3980,64 @@ async function handleGenerateCertificates(sessionId) {
 
   openCertTemplate(sessionId);
 }
+function onAdminCertificateFilterChange() {
+  const exact = document.getElementById('a-cert-session-id');
+  if (exact) exact.value = '';
+
+  renderAdminCertificates();
+}
+
+function clearAdminCertificateFilters() {
+  [
+    'a-cert-area',
+    'a-cert-search',
+    'a-cert-session-id'
+  ].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+
+  renderAdminCertificates();
+}
+
 function renderAdminCertificates() {
-  const d = ad(), filter = document.getElementById('a-cert-filter')?.value || '';
-  const sessions = (d.sessions || []).filter(s => s.status !== 'Draft' && (!filter || s.session_id === filter));
+  const d = ad();
+
+  const area =
+    document.getElementById('a-cert-area')?.value || '';
+
+  const search = (
+    document.getElementById('a-cert-search')?.value || ''
+  ).trim().toLowerCase();
+
+  const exact =
+    document.getElementById('a-cert-session-id')?.value || '';
+
+  const filtering = Boolean(area || search || exact);
+
+  const sessions = (d.sessions || []).filter(s => {
+    if (s.status === 'Draft') return false;
+    if (exact && s.session_id !== exact) return false;
+    if (area && s.area !== area) return false;
+
+    return !search ||
+      String(s.title || '').toLowerCase().includes(search);
+  });
+
+  const matchingSessionIds = new Set(
+    sessions.map(s => s.session_id)
+  );
   setHtml('a-cert-minis', sessions.length ? sessions.map(s => {
     const a = areaStyle(s.area);
     const has = Number(s.certs) > 0;
     return `<div class="cert-mini" style="background:${has ? a.grad : 'linear-gradient(135deg,#B71C1C,#E53935)'};" onclick="openCertTemplate('${esc(s.session_id)}')"><div class="cmi"><div style="font-size:18px;margin-bottom:3px;">${has ? a.seal : '⏳'}</div><div class="cmit">${esc(s.title)}</div><div style="font-size:10px;opacity:.7;margin-top:2px;">${has ? fmtInt(s.certs) + (Number(s.certs) === 1 ? ' certificate created' : ' certificates created') : (Number(s.log_count) ? 'Attendance records available' : 'Awaiting Sync')}</div></div></div>`;
-  }).join('') : `<div style="grid-column:1/-1;">${emptyState('🏆', 'No available training sessions.')}</div>`);
+  }).join('') : `<div style="grid-column:1/-1;">${emptyState('🏆', filtering
+      ? 'No training sessions match your filters.'
+      : 'No available training sessions.')}</div>`);
 
-  const regs = (d.registrations || []).filter(r => !filter || r.session_id === filter);
+  const regs = (d.registrations || []).filter(r =>
+    !filtering || matchingSessionIds.has(r.session_id)
+  );
   setHtml('a-cert-tbody', regs.length ? regs.map(r => {
     const pct = r.attendance_pct;
     const attBadge = pct == null ? (r.attendance_status === 'ABSENT' ? '<span class="badge bg-r">Absent</span>' : '<span class="badge bg-gr">No data</span>') : `<span class="badge ${pct >= 80 ? 'bg-g' : 'bg-r'}">${attendancePercent(pct)}</span>`;
@@ -3714,7 +4061,9 @@ function renderAdminCertificates() {
       actions = session?.status === 'Completed' ? `<button class="btn btn-xs btn-ghost" onclick="handleOverrideCert('${esc(r.registration_id)}')">Review Attendance</button>` : '—';
     }
     return `<tr><td class="nc">${esc(r.member || r.email || '—')}</td><td>${esc(r.session)}</td><td>${attBadge}</td><td>${cert}</td><td>${r.email_sent_at ? '<span class="badge bg-g">✓ Sent</span>' : '—'}</td><td>${actions}</td></tr>`;
-  }).join('') : emptyRow(6, 'No attendance records yet. They appear after a session starts and members have registered.'));
+  }).join('') : emptyRow(6, filtering
+      ? 'No attendance records match your filters.'
+      : 'No attendance records yet. They appear after a session starts and members have registered.'));
 }
 function renderCertMonitor() {
   const d = ad(), cs = d.cert_status || {};
@@ -4408,8 +4757,8 @@ function renderAdminProfile() {
   [['fullname', me.full_name], ['email', me.email], ['phone', me.phone], ['province', me.province], ['company', me.company],
    ['department', me.department], ['position', me.position]].forEach(([k, v]) => setText('a-prof-' + k, v || '—'));
   setHtml('a-prof-perms', me.is_super
-    ? '✅ View all members and admins<br>✅ Edit area of expertise, mastery level and account status<br>✅ Change account type (Member / Admin / Super Admin)<br>✅ Archive and restore accounts<br>✅ Manage sessions, attendance, certificates and payments'
-    : '✅ View members<br>✅ Edit a member\'s area of expertise, mastery level and account status<br>✅ Archive members<br>✅ Manage sessions, attendance, certificates and payments<br>🔒 Restoring archived accounts is for super admins. Personal details are changed by each member from their own profile.');
+    ? '✅ View all members and admins<br>✅ Edit area of expertise and account status<br>✅ Change account type (Member / Admin / Super Admin)<br>✅ Archive and restore accounts<br>✅ Manage sessions, attendance, certificates and payments'
+    : '✅ View members<br>✅ Edit a member\'s area of expertise and account status<br>✅ Archive members<br>✅ Manage sessions, attendance, certificates and payments<br>🔒 Restoring archived accounts is for super admins. Personal details are changed by each member from their own profile.');
 }
 async function sendMyPasswordReset() {
   const email = adminMe?.email || loggedInUser?.email;
@@ -4497,7 +4846,7 @@ async function loadMemberPayments() {
   memberPaymentOwnerId = context.userId;
   memberPayments = result;
 
-  renderMemberPayments();
+  renderMemberAttendance();
   updateMemberBadges();
 
   return !result.fallback;
@@ -4824,7 +5173,7 @@ function memberPaymentHistoryActions(payment) {
           onclick="openMemberHitPayHistoryAction(
             '${transactionId}', 'receipt'
           )"${disabled}>
-          View receipt
+          View Receipt
         </button>`
       : '';
 
@@ -4842,7 +5191,7 @@ function memberPaymentHistoryActions(payment) {
       onclick="openMemberHitPayHistoryAction(
         '${transactionId}', 'status'
       )"${disabled}>
-      Check status
+      View Payment Status
     </button>
 
     ${receiptButton}
@@ -4950,7 +5299,8 @@ async function openMemberHitPayHistoryAction(
 
     const handled =
       await GameChangerPaymentUI.openStatus(
-        payment.order_reference
+        payment.order_reference,
+        action
       );
 
     if (
@@ -5041,18 +5391,15 @@ function renderMemberPayments() {
   const loaded = ownsMemberPaymentCache();
   const tx = mp().transactions || [];
   const regs = mp().registrations || [];
-  const paid = memberActualPaidTotal(tx);
   const dues = memberDues();
-  const actualDues = memberActualPaymentDues(dues);
 
-  const due = actualDues.reduce(
-    (a, r) => a + memberPaymentAmount(r.fee),
-    0
+  const pendingTransactions = tx.filter(payment =>
+    isMemberHitPayTransaction(payment) &&
+    ['PENDING_PAYMENT', 'REVIEW_REQUIRED'].includes(
+      memberPaymentDisplayStatus(payment)
+    ) &&
+    !payment.registration_id
   );
-  setText('mpay-paid', loaded ? fmtMoney(paid) : '—');
-  setText('mpay-due', loaded ? fmtMoney(due) : '—');
-  setText('mpay-due-lbl', loaded ? `Awaiting Payment (${actualDues.length})` : 'Awaiting Payment');
-  setText('mpay-count', loaded ? fmtInt(tx.length) : '—');
 
   setHtml('mpay-dues', dues.length ? dues.map(r => {
 
@@ -5094,19 +5441,86 @@ function renderMemberPayments() {
     const btn = memberPayments?.fallback ? '' : `<button class="btn btn-xs ${pending ? 'btn-ghost' : 'btn-primary'}" onclick="openSubmitPayment('${esc(r.session_id)}')">${pending ? 'Edit' : 'Submit payment'}</button>`;
     return `<div class="m-hitem"><div class="m-hst" style="background:var(--yellow-l);color:#B45309;">₱</div><div class="m-hi"><h4>${esc(r.session)}</h4><p>${fmtDate(r.start)} · ${fmtTime(r.start)} · ${fmtMoney(r.fee)}</p>${note}</div><div class="m-ha" style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;"><span class="badge ${pending ? 'bg-y' : 'bg-r'}">${pending ? '⏳ Waiting for confirmation' : 'Unpaid'}</span>${btn}</div></div>`;
   }).join('') + `<div style="font-size:12px;color:var(--t3);margin-top:10px;line-height:1.6;">Complete admission payments through HitPay. Your registration and receipt are confirmed automatically after successful payment verification.</div>`
-    : emptyState('✅', loaded ? 'Nothing to pay right now.' : 'Loading…'));
+    : pendingTransactions.length
+      ? ''
+      : emptyState('✅',
+          mp().fallback
+            ? 'Payment information unavailable.'
+            : loaded
+              ? 'Nothing to pay right now.'
+              : 'Loading…'));
+
+  if (pendingTransactions.length) {
+    const container = document.getElementById('mpay-dues');
+
+    if (container) {
+      container.insertAdjacentHTML('beforeend',
+        pendingTransactions.map(payment => {
+          const status = memberPaymentDisplayStatus(payment);
+
+          const session = (md().upcoming || []).find(s =>
+            s.session_id === payment.session_id
+          );
+
+          const canContinue =
+            status === 'PENDING_PAYMENT' &&
+            !!session &&
+            ['Upcoming', 'Live'].includes(session.session_status || session.status) &&
+            Number.isFinite(Date.parse(session.end)) &&
+            Date.parse(session.end) > Date.now() &&
+            isMemberPaymentTransactionId(payment.session_id);
+
+          return `<div class="member-pending-transaction">
+            <div>
+              <strong>${esc(payment.session || 'Training session')}</strong>
+              <div>${fmtMoney(memberPaymentAmount(payment.amount))}</div>
+              ${memberPaymentStatusBadge(payment)}
+              ${isMemberSandboxPayment(payment)
+                ? '<div class="hp-history-note">Test amount</div>'
+                : ''}
+            </div>
+            <div class="hp-history-actions">
+              ${canContinue
+                ? `<button type="button" class="btn btn-primary btn-xs"
+                    onclick="openSessionView('${payment.session_id}')">
+                    Continue Payment
+                  </button>`
+                : ''}
+              ${memberPaymentHistoryActions(payment)}
+            </div>
+          </div>`;
+        }).join('')
+      );
+    }
+  }
 
   const st =
     document.getElementById('mpay-status')?.value || '';
 
   const q = (
-    document.getElementById('mpay-search')?.value || ''
+    document.getElementById('m-hist-search')?.value || ''
   ).trim().toLowerCase();
 
-  const list = tx.filter(t =>
-    (!st || memberPaymentDisplayStatus(t) === st) &&
-    memberPaymentMatchesSearch(t, q)
+  const attendanceIds = memberAttendanceTransactionIds();
+
+  const otherTransactions = tx.filter(t =>
+    !attendanceIds.has(t.transaction_id)
   );
+
+  const list = otherTransactions.filter(t =>
+    (!st || memberPaymentDisplayStatus(t) === st) &&
+    memberPaymentMatchesSearch(t, q) &&
+    memberOtherPaymentSessionMatches(t)
+  );
+
+  const section = document.getElementById('m-other-payments');
+
+  if (section) {
+    section.hidden =
+      loaded &&
+      !mp().fallback &&
+      otherTransactions.length === 0;
+  }
 
   setHtml(
     'mpay-tbody',
@@ -5119,7 +5533,7 @@ function renderMemberPayments() {
             : !loaded
               ? 'Loading payment history…'
               : tx.length
-                ? 'No payments match your filters.'
+                ? 'No other payment transactions match your filters.'
                 : 'No payments yet.'
         )
   );
@@ -5143,47 +5557,13 @@ function peekRows(rows) {
 }
 const NAV_PEEK = {
   // ── member
-  'mn-profile': () => { const me = md().me || {}; return { icon: '👤', title: 'My Profile', body: peekRows([['Name', me.full_name || loggedInUser?.name || '—'], ['Member ID', loggedInUser?.id || '—'], ['Level', me.mastery_level || '—'], ['Province', me.province || '—']]) }; },
+  'mn-profile': () => { const me = md().me || {}; return { icon: '👤', title: 'My Profile', body: peekRows([['Name', me.full_name || loggedInUser?.name || '—'], ['Member ID', loggedInUser?.id || '—'], ['Level', masteryDisplay(me.mastery_level)], ['Province', me.province || '—']]) }; },
   'mn-home': () => { const st = md().stats || {}, n = memberNextSession(); const has = Number(st.attended || 0) + Number(st.missed || 0) > 0;
     return { icon: '🏠', title: 'Analytical Dashboard', body: peekRows([['Attendance', has ? st.rate + '%' : '—', has && st.rate >= 80 ? 'ok' : ''], ['Certificates', fmtInt(st.certificates)], ['Province rank', st.province_rank?.rank ? '#' + st.province_rank.rank : '—']]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)}</div>` : '') }; },
   'mn-attendance': () => { const d = md(), st = d.stats || {}, n = memberNextSession(), nodes = d.skill_tree || [];
     return { icon: '📅', title: 'Session', body: peekRows([['Upcoming sessions', fmtInt((d.upcoming || []).length)], ['Registered', fmtInt((d.upcoming || []).filter(s => s.is_registered).length)], ['Attended / missed', `${fmtInt(st.attended)} / ${fmtInt(st.missed)}`]]) + (n ? `<div class="pk-note">Next: ${esc(n.title)} · ${fmtDateShort(n.start)} ${fmtTime(n.start)}</div>` : '<div class="pk-note">No upcoming sessions yet.</div>') }; },
   'mn-career': () => { const d = md(), nodes = d.skill_tree || [], act = nodes.filter(x => x.status === 'IN_PROGRESS');
-    return { icon: '🗺', title: 'Career Path', body: nodes.length ? peekRows([['Mastery level', d.me?.mastery_level || '—'], ['Completed', `${nodes.filter(x => x.status === 'COMPLETED').length} of ${nodes.length}`, 'ok'], ['In progress', fmtInt(act.length)], ['Locked', fmtInt(nodes.filter(x => x.status === 'LOCKED').length)]]) + (act[0] ? `<div class="pk-note">Working on: ${esc(act[0].title)} · ${Math.round(act[0].progress)}%</div>` : '') : '<div class="pk-note">Your career path will appear here once it is set up.</div>' }; },
-  'mn-payments': () => {
-    const tx = mp().transactions || [];
-
-    const dues = memberActualPaymentDues(
-      memberDues()
-    );
-
-    const due = dues.reduce(
-      (a, r) => a + memberPaymentAmount(r.fee),
-      0
-    );
-
-    return {
-      icon: '💳',
-      title: 'Payment Records',
-      body: peekRows([
-        [
-          'Awaiting payment',
-          dues.length
-            ? `${dues.length} · ${fmtMoney(due)}`
-            : 'None',
-          dues.length ? 'warn' : 'ok'
-        ],
-        [
-          'Total paid',
-          fmtMoney(memberActualPaidTotal(tx))
-        ],
-        [
-          'Transactions',
-          fmtInt(tx.length)
-        ]
-      ])
-    };
-  },
+    return { icon: '🗺', title: 'Career Path', body: nodes.length ? peekRows([['Mastery level', masteryDisplay(d.me?.mastery_level)], ['Completed', `${nodes.filter(x => x.status === 'COMPLETED').length} of ${nodes.length}`, 'ok'], ['In progress', fmtInt(act.length)], ['Locked', fmtInt(nodes.filter(x => x.status === 'LOCKED').length)]]) + (act[0] ? `<div class="pk-note">Working on: ${esc(act[0].title)} · ${Math.round(act[0].progress)}%</div>` : '') : '<div class="pk-note">Your career path will appear here once it is set up.</div>' }; },
   'mn-certificates': () => { const c = md().certificates || [];
     return { icon: '🏆', title: 'E-Certificate', body: peekRows([['Earned', fmtInt(c.length)], ['Being prepared', fmtInt(c.filter(x => x.status !== 'ISSUED').length)]]) + (c[0] ? `<div class="pk-note">Latest: ${esc(c[0].title)} · ${fmtDateShort(c[0].issued_at)}</div>` : '<div class="pk-note">Attend ≥80% of a session to earn one.</div>') }; },
   // ── admin / super admin
@@ -5665,7 +6045,7 @@ document.addEventListener('mousemove', e => {
 
 // ════════════════════════════════════════════════
 // EDIT MEMBER — admins & super admins may change ONLY:
-//   area of expertise · mastery level · account status
+//   area of expertise · account status
 // (admin_update_member_fields() in 10_member_edit.sql)
 // ════════════════════════════════════════════════
 let editMemberId = null;
@@ -5680,7 +6060,6 @@ function openEditMember(userId) {
   const sel = document.getElementById('aem-expertise');
   sel.innerHTML = '<option value="">— Not set —</option>' + (ad().areas || []).map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
   sel.value = m.expertise && (ad().areas || []).includes(m.expertise) ? m.expertise : '';
-  document.getElementById('aem-level').value = m.level || 'Entry';
   document.getElementById('aem-status').value = ['Active', 'Inactive', 'Suspended'].includes(m.status) ? m.status : 'Active';
   // Account type: super admins only
   document.getElementById('aem-role-wrap').style.display = isSuperAdmin() ? '' : 'none';
@@ -5703,7 +6082,7 @@ function onEditRoleChange() {
 }
 async function saveEditMember() {
   const m = membersSource().find(x => x.user_id === editMemberId); if (!m) return;
-  const exp = document.getElementById('aem-expertise').value, lvl = document.getElementById('aem-level').value, st = document.getElementById('aem-status').value;
+  const exp = document.getElementById('aem-expertise').value, st = document.getElementById('aem-status').value;
   const role = isSuperAdmin() ? document.getElementById('aem-role').value : (m.role || 'member');
   const roleChanged = role !== (m.role || 'member');
   if (roleChanged && !confirm(`Change ${m.full_name || m.email} from ${ROLE_NAME[m.role || 'member']} to ${ROLE_NAME[role]}?`)) return;
@@ -5711,7 +6090,7 @@ async function saveEditMember() {
   try {
     let newId = null;
     if (roleChanged) newId = await rpc('admin_set_account_type', { p_user: editMemberId, p_role: role });
-    await rpc('admin_update_member_fields', { p_user: editMemberId, p_expertise: exp || null, p_level: lvl, p_status: st });
+    await rpc('admin_update_member_fields', { p_user: editMemberId, p_expertise: exp || null, p_level: null, p_status: st });
     closeMo('a-edit-member');
     if (roleChanged) showToast(`${m.full_name || m.email} is now ${role === 'admin' ? 'an' : 'a'} ${ROLE_NAME[role]}${newId ? ` — ID ${newId}` : ''}.${role !== 'member' && (m.role || 'member') === 'member' ? ' They sign in with that Admin ID.' : ''}`, 'success', 7000);
     else showToast(`${m.full_name || m.email} was updated.`, 'success');
@@ -5773,98 +6152,133 @@ async function exportOwnedMemberPayments() {
 
   if (
     !context ||
+    !memberData ||
     !ownsMemberPaymentCache() ||
-    memberPayments?.fallback
+    mp().fallback
   ) {
-    showToast(
-      'Payment history is not available for export.',
-      'info'
-    );
-
+    showToast('Session records are unavailable for export.', 'info');
     return false;
   }
 
   if (
     !await verifyMemberPaymentContext(context) ||
-    !ownsMemberPaymentCache()
-  ) {
-    return false;
-  }
-
-  const transactions = mp().transactions;
-
-  if (!transactions.length) {
-    showToast(
-      'There is no data to export yet.',
-      'info'
-    );
-
-    return false;
-  }
+    !isCurrentMemberPaymentContext(context) ||
+    !ownsMemberPaymentCache() ||
+    !memberData ||
+    mp().fallback
+  ) return false;
 
   const headers = [
     'Session',
+    'Session Date',
+    'Area',
+    'Duration (min)',
+    'Attendance %',
+    'Attendance Status',
+    'Certificate',
+    'Registration Payment Status',
+    'Transaction ID',
     'Amount',
-    'Method',
-    'Date',
-    'Reference',
-    'Status',
     'Currency',
+    'Payment Method',
+    'Payment Date',
+    'Payment Status',
+    'Payment Reference',
     'Payment Provider',
     'Environment',
     'Order Reference',
     'Reconciliation Required'
   ];
 
-  const rows = transactions.map(t => {
-    const sandbox = isMemberSandboxPayment(t);
+  const rows = [];
+  const included = new Set();
 
-    const provider = isMemberHitPayTransaction(t)
-      ? 'HitPay'
-      : t.payment_provider || 'Legacy';
+  function makeRow(h, r, t) {
+    const environment = !t ? '' :
+      isMemberSandboxPayment(t)
+        ? 'SANDBOX - TEST ONLY'
+        : isMemberHitPayTransaction(t)
+          ? 'UNCONFIRMED'
+          : 'ORDINARY';
 
-    const environment = sandbox
-      ? 'SANDBOX - TEST ONLY'
-      : isMemberHitPayTransaction(t)
-        ? 'UNCONFIRMED'
-        : 'ORDINARY';
+    const sessionDate =
+      h?.start || t?.session_start || r?.start;
 
     return [
-      t.session || '',
-      memberPaymentAmount(t.amount),
-      CHANNEL_LABEL[t.channel] || t.channel || '',
-      fmtDate(t.date),
-      t.reference || '',
-      memberPaymentDisplayStatus(t),
-      t.currency || '',
-      provider,
+      h?.title || t?.session || r?.session || '',
+      sessionDate ? fmtDate(sessionDate) : '',
+      h?.area || '',
+      h?.duration ?? '',
+      h?.attendance_pct ?? '',
+      h?.attendance_status || '',
+      h ? (h.certificate_id ? 'Yes' : 'No') : '',
+      r?.payment_status || '',
+      t?.transaction_id || '',
+      t ? memberPaymentAmount(t.amount) : '',
+      t?.currency || '',
+      t ? (CHANNEL_LABEL[t.channel] || t.channel || '') : '',
+      t?.date ? fmtDate(t.date) : '',
+      t ? memberPaymentDisplayStatus(t) : '',
+      t?.reference || '',
+      t ? (t.payment_provider || 'Legacy') : '',
       environment,
-      t.order_reference || '',
-      memberPaymentDisplayStatus(t) ===
-        'REVIEW_REQUIRED'
-          ? 'Yes'
-          : 'No'
+      t?.order_reference || '',
+      t ? (
+        memberPaymentDisplayStatus(t) === 'REVIEW_REQUIRED'
+          ? 'Yes' : 'No'
+      ) : ''
     ].map(safeMemberPaymentCSVValue);
-  });
+  }
+
+  for (const h of md().history || []) {
+    const registration = attendancePaymentRegistration(h);
+
+    const transactions = attendancePaymentTransactions(h)
+      .filter(t => !included.has(t.transaction_id));
+
+    if (!transactions.length) {
+      rows.push(makeRow(h, registration, null));
+      continue;
+    }
+
+    for (const t of transactions) {
+      rows.push(makeRow(h, registration, t));
+      included.add(t.transaction_id);
+    }
+  }
+
+  for (const t of mp().transactions || []) {
+    if (included.has(t.transaction_id)) continue;
+
+    const registration = (mp().registrations || []).find(r =>
+      r.registration_id === t.registration_id &&
+      r.session_id === t.session_id
+    );
+
+    rows.push(makeRow(null, registration, t));
+    included.add(t.transaction_id);
+  }
+
+  if (!rows.length) {
+    showToast('There is no data to export yet.', 'info');
+    return false;
+  }
 
   if (
     !isCurrentMemberPaymentContext(context) ||
     !ownsMemberPaymentCache()
-  ) {
-    return false;
-  }
+  ) return false;
 
-  const today =
-    new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
 
   downloadCSV(
-    `my-payments-${today}.csv`,
+    `my-session-records-${today}.csv`,
     headers,
     rows
   );
 
   showToast(
-    `Exported ${rows.length} payment record(s).`,
+    `Exported ${rows.length} session record(s).`,
     'success'
   );
 
@@ -5875,23 +6289,22 @@ async function exportOwnedMemberPayments() {
 function handleExport(what) {
   const today = new Date().toISOString().slice(0, 10);
   let file, headers, rows;
-  if (what === 'my payments') {
+  if (
+    ['my session records', 'my payments',
+     'attendance history', 'all attendance records'].includes(what)
+  ) {
     return exportOwnedMemberPayments().catch(() => {
       showToast(
-        'Unable to export payment records.',
+        'Unable to export session records.',
         'error'
       );
 
       return false;
     });
-  } else if (what === 'attendance history' || what === 'all attendance records') {
-    file = `my-attendance-${today}.csv`;
-    headers = ['Session', 'Date', 'Area', 'Duration (min)', 'Attendance %', 'Status', 'Certificate'];
-    rows = (md().history || []).map(h => [h.title, fmtDate(h.start), h.area, h.duration, h.attendance_pct ?? '', h.attendance_status, h.certificate_id ? 'Yes' : 'No']);
   } else if (what === 'member CSV') {
     file = `members-${today}.csv`;
     headers = ['Member ID', 'Name', 'Email', 'Province', 'Expertise', 'Company', 'Position', 'Level', 'Status', 'Attendance %', 'Certificates', 'Registered'];
-    rows = filteredMembers().map(m => [m.member_id, m.full_name, m.email, m.province, m.expertise, m.company, m.position, m.level, m.status, m.attendance?.rate ?? '', m.certificates, fmtDate(m.registered_at)]);
+    rows = filteredMembers().map(m => [m.member_id, m.full_name, m.email, m.province, m.expertise, m.company, m.position, masteryDisplay(m.level), m.status, m.attendance?.rate ?? '', m.certificates, fmtDate(m.registered_at)]);
   } else if (what === 'payments Excel') {
     if (!ownsAdminPaymentRecords()) {
       showToast('Payment records are unavailable.', 'error');
@@ -5971,8 +6384,26 @@ function showBadge(id, value) {
 }
 function updateMemberBadges() {
   showBadge('m-bell-dot', notificationItems('member').length > 0);
-  const dues = memberPayments ? memberDues().length : 0;
-  showBadge('m-nb-pay', dues ? String(dues) : '');
+  const dueSessions = new Set(
+    memberDues().map(r => r.session_id).filter(Boolean)
+  );
+
+  for (const payment of mp().transactions || []) {
+    if (
+      isMemberHitPayTransaction(payment) &&
+      ['PENDING_PAYMENT', 'REVIEW_REQUIRED'].includes(
+        memberPaymentDisplayStatus(payment)
+      ) &&
+      payment.session_id
+    ) {
+      dueSessions.add(payment.session_id);
+    }
+  }
+
+  showBadge(
+    'm-nb-pay',
+    dueSessions.size ? String(dueSessions.size) : ''
+  );
 }
 function updateAdminBadges() {
   const o = ad().overview || {};
@@ -6037,7 +6468,13 @@ function memberBotReply(ml) {
   }
   if (/attendance|level|mid|progress/.test(ml)) {
     const a = Number(st.attended || 0), m = Number(st.missed || 0);
-    if (!a && !m) return `You're at **${d.me?.mastery_level || 'Entry'}** level. You have no completed sessions yet — attend a session to start building your attendance rate. 🚀`;
+    if (!a && !m) {
+      const level = masteryDisplay(d.me?.mastery_level);
+      const summary = level === '—'
+        ? 'Your mastery level is not available yet.'
+        : `Your current Career Path level is **${level}**.`;
+      return `${summary} You have no completed sessions yet — attend a session to start building your attendance rate. 🚀`;
+    }
     const need = sessionsNeededFor80(a, m);
     return `Your attendance is **${st.rate}%** (${a} attended, ${m} missed). ${need ? `Attend **${need} more** session${need === 1 ? '' : 's'} to reach the 80% goal. 🎯` : "You're above the 80% goal! 🎉"}`;
   }
