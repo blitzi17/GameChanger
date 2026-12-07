@@ -1700,12 +1700,84 @@ async function renderSkillTree() {
     setHtml('m-skill-tree', '<p>Career Path is unavailable. <button class="btn btn-outline btn-sm" onclick="renderSkillTree()">Retry</button></p>');
   }
 }
-function drawCareerPath() {
+function drawCareerPath(view = 'permanent') {
  if(!isCurrentMemberPaymentContext(cpContext))return;
- setText('m-car-rank',`${cpNodes.filter(n=>n.status==='COMPLETED').length} of ${cpNodes.length} tiers completed`);
+
+ const sandboxEnabled = cpNodes.length > 0 &&
+   cpNodes.every(n =>
+     n.sandbox_progress?.sandbox_progression_enabled === true
+   );
+
+ const sandboxMode = sandboxEnabled && view === 'sandbox';
+
+ setHtml('m-tree-filters', sandboxEnabled ? `
+   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+     <button type="button"
+       class="btn btn-sm ${!sandboxMode ? 'btn-primary' : 'btn-outline'}"
+       data-career-view="permanent"
+       aria-pressed="${!sandboxMode}">
+       Permanent Mastery
+     </button>
+     <button type="button"
+       class="btn btn-sm ${sandboxMode ? 'btn-primary' : 'btn-outline'}"
+       data-career-view="sandbox"
+       aria-pressed="${sandboxMode}">
+       Sandbox Progression
+     </button>
+   </div>
+   <p style="font-size:12px;margin-bottom:10px;">
+     ${sandboxMode
+       ? 'Sandbox test achievements only. Registration follows permanent prerequisites.'
+       : 'Permanent mastery achievements only.'}
+   </p>
+ ` : '');
+
+ const viewContext = cpContext;
+ const viewGeneration = cpGeneration;
+
+ document.querySelectorAll(
+   '#m-tree-filters [data-career-view]'
+ ).forEach(button => {
+   button.onclick = () => {
+     if (viewGeneration !== cpGeneration ||
+         !isCurrentMemberPaymentContext(viewContext)) return;
+
+     ++cpDetailGeneration;
+     closeMo('m-node-modal');
+     drawCareerPath(button.dataset.careerView);
+   };
+ });
+
+ const progressCount = n => Number(sandboxMode
+   ? n.sandbox_progress.sandbox_qualifying_session_count
+   : n.qualifying_session_count) || 0;
+
+ const progressPercent = n => Number(sandboxMode
+   ? n.sandbox_progress.sandbox_progress_percentage
+   : n.progress_percentage) || 0;
+
+ const tierLocked = n => sandboxMode
+   ? n.sandbox_progress.sandbox_is_locked === true
+   : n.is_locked === true;
+
+ const tierCompleted = n => sandboxMode
+   ? n.sandbox_progress.sandbox_is_completed === true
+   : n.status === 'COMPLETED';
+
+ const qualifyingSessions = n => (n.sessions || []).filter(s =>
+   sandboxMode
+     ? s.qualifies_for_sandbox_progress === true
+     : s.qualifies_for_mastery === true
+ );
+
+ setText('m-car-position',
+   sandboxMode ? 'HR Mastery · Sandbox test mode' : 'HR Mastery'
+ );
+
+ setText('m-car-rank',`${cpNodes.filter(tierCompleted).length} of ${cpNodes.length} ${sandboxMode?'sandbox test':'permanent mastery'} tiers completed`);
 const palette=[['Recruitment','#176bc2',-1,-.9],['Compliance','#4145a5',1,-.9],['Compensation and Benefits','#a44b35',1.4,0],['Labor Relations','#a52e48',1,.9],['HRIS','#3858a5',-1,.9],['Learning and Development','#7044a1',-1.4,0]];
 const normalize=a=>String(a).toLowerCase().replace(/&/g,'and').replace(/[^a-z]/g,'');
-const areas=palette.map(a=>{const nodes=cpNodes.filter(n=>normalize(n.area_of_expertise)===normalize(a[0])).sort((a,b)=>a.required_completion_count-b.required_completion_count);return [...a,nodes.map(n=>Number(n.qualifying_session_count)||0),nodes];});
+const areas=palette.map(a=>{const nodes=cpNodes.filter(n=>normalize(n.area_of_expertise)===normalize(a[0])).sort((a,b)=>a.required_completion_count-b.required_completion_count);return [...a,nodes.map(progressCount),nodes];});
 if(areas.some(a=>a[5].length!==3)){setText('m-skill-tree','Career Path configuration unavailable.');return;}
 const thresholds=[10,15,20],tiers=['Entry','Intermediate','Mastery'];
 const root=document.getElementById('m-skill-tree');
@@ -1714,7 +1786,7 @@ const map=root.querySelector('svg'),cam=map.querySelector('.camera'),hint=root.q
 const context=cpContext,generation=cpGeneration;
 const current=()=>generation===cpGeneration&&isCurrentMemberPaymentContext(context)&&root.contains(map);
 let selected=-1,zoom=1,panX=0,panY=0,timer,base={x:0,y:0,s:1};
-const hex='0,-60 57,-30 57,30 0,60 -57,30 -57,-30';function node(x,y,lines,color,p,attr='',scale=1){return `<g transform="translate(${x} ${y}) scale(${scale})" ${attr}><polygon class="face" points="${hex}" fill="${color}" stroke="#8191b0" stroke-width="4"/><polygon points="${hex}" pathLength="100" fill="none" stroke="${p===100?'#4ade80':'#ffc52f'}" stroke-width="7" pointer-events="none" stroke-dasharray="${p} ${100-p}" opacity="${p?1:0}"/>${lines.map((t,i)=>`<text y="${(i-(lines.length-1)/2)*17+5}" text-anchor="middle" fill="white" font-size="13" font-weight="650" pointer-events="none">${t}</text>`).join('')}</g>`}function line(x,y,a,b,c='#7087b5'){return `<line x1="${x}" y1="${y}" x2="${a}" y2="${b}" stroke="${c}" stroke-width="2"/>`}let html='';areas.forEach(a=>{a.x=500+a[2]*175;a.y=360+a[3]*175;html+=line(500,360,a.x,a.y)});html+=node(500,360,['START'],'#233b75',0,'',1.12);areas.forEach((a,i)=>{let total=a[4].reduce((s,n,j)=>s+Math.min(n,thresholds[j]),0),p=Math.round(total/45*100),labels=a[0].replace(' and ','|& ').replace('Labor Relations','Labor|Relations').split('|');html+=node(a.x,a.y,[...labels,p+'%'],a[1],p,`class="node" data-area="${i}" role="button" tabindex="0" aria-label="${a[0]}"`,1.13);let len=Math.hypot(a[2],a[3]),ux=a[2]/len,uy=a[3]/len;html+=`<g class="branch" id="branch${i}" inert>`;for(let j=0;j<3;j++){let x=a.x+ux*(155+j*210),y=a.y+uy*(155+j*210),n=a[4][j],p=Math.max(0,Math.min(100,Number(a[5][j].progress_percentage)||0)),locked=a[5][j].is_locked===true;html+=`<g class="tier" style="--dx:${-ux*80}px;--dy:${-uy*80}px;transition-delay:${j*100}ms">`+line(x-ux*(j?210:155),y-uy*(j?210:155),x,y);const completed=(a[5][j].sessions||[]).filter(s=>s.qualifies_for_mastery===true);for(let k=0;k<completed.length;k++){let side=k%2?1:-1,idx=Math.floor(k/2),row=Math.floor(idx/6),along=(idx%6-2.5)*27,sx=x+ux*along-uy*side*(92+row*28),sy=y+uy*along+ux*side*(92+row*28);html+=line(x,y,sx,sy,'#568b79')+`<g class="node" data-session="${i},${j},${k}" role="button" tabindex="0" aria-label="Completed session ${k+1}"><circle class="face" cx="${sx}" cy="${sy}" r="13" fill="${k>=thresholds[j]?'#b58b20':'#218653'}" stroke="#80e4ad" stroke-width="2"/><text x="${sx}" y="${sy+4}" text-anchor="middle" fill="white" font-size="12" pointer-events="none">✓</text></g>`}html+=node(x,y,[tiers[j],locked?'🔒 Locked':p+'%',Math.min(n,thresholds[j])+'/'+thresholds[j]],locked?'#35435e':p===100?'#176b48':a[1],p,`class="node" data-tier="${i},${j}" tabindex="0" role="button"`,1);html+='</g>'}html+='</g>'});cam.innerHTML=html;
+const hex='0,-60 57,-30 57,30 0,60 -57,30 -57,-30';function node(x,y,lines,color,p,attr='',scale=1){return `<g transform="translate(${x} ${y}) scale(${scale})" ${attr}><polygon class="face" points="${hex}" fill="${color}" stroke="#8191b0" stroke-width="4"/><polygon points="${hex}" pathLength="100" fill="none" stroke="${p===100?'#4ade80':'#ffc52f'}" stroke-width="7" pointer-events="none" stroke-dasharray="${p} ${100-p}" opacity="${p?1:0}"/>${lines.map((t,i)=>`<text y="${(i-(lines.length-1)/2)*17+5}" text-anchor="middle" fill="white" font-size="13" font-weight="650" pointer-events="none">${t}</text>`).join('')}</g>`}function line(x,y,a,b,c='#7087b5'){return `<line x1="${x}" y1="${y}" x2="${a}" y2="${b}" stroke="${c}" stroke-width="2"/>`}let html='';areas.forEach(a=>{a.x=500+a[2]*175;a.y=360+a[3]*175;html+=line(500,360,a.x,a.y)});html+=node(500,360,['START'],'#233b75',0,'',1.12);areas.forEach((a,i)=>{let total=a[4].reduce((s,n,j)=>s+Math.min(n,thresholds[j]),0),p=Math.round(total/45*100),labels=a[0].replace(' and ','|& ').replace('Labor Relations','Labor|Relations').split('|');html+=node(a.x,a.y,[...labels,p+'%'],a[1],p,`class="node" data-area="${i}" role="button" tabindex="0" aria-label="${a[0]}"`,1.13);let len=Math.hypot(a[2],a[3]),ux=a[2]/len,uy=a[3]/len;html+=`<g class="branch" id="branch${i}" inert>`;for(let j=0;j<3;j++){let x=a.x+ux*(155+j*210),y=a.y+uy*(155+j*210),n=a[4][j],p=Math.max(0,Math.min(100,progressPercent(a[5][j]))),locked=tierLocked(a[5][j]);html+=`<g class="tier" style="--dx:${-ux*80}px;--dy:${-uy*80}px;transition-delay:${j*100}ms">`+line(x-ux*(j?210:155),y-uy*(j?210:155),x,y);const completed=qualifyingSessions(a[5][j]);for(let k=0;k<completed.length;k++){let side=k%2?1:-1,idx=Math.floor(k/2),row=Math.floor(idx/6),along=(idx%6-2.5)*27,sx=x+ux*along-uy*side*(92+row*28),sy=y+uy*along+ux*side*(92+row*28);html+=line(x,y,sx,sy,'#568b79')+`<g class="node" data-session="${i},${j},${k}" role="button" tabindex="0" aria-label="Completed session ${k+1}"><circle class="face" cx="${sx}" cy="${sy}" r="13" fill="${k>=thresholds[j]?'#b58b20':'#218653'}" stroke="#80e4ad" stroke-width="2"/><text x="${sx}" y="${sy+4}" text-anchor="middle" fill="white" font-size="12" pointer-events="none">✓</text></g>`}html+=node(x,y,[tiers[j],locked?'🔒 Locked':p+'%',Math.min(n,thresholds[j])+'/'+thresholds[j]],locked?'#35435e':p===100?'#176b48':a[1],p,`class="node" data-tier="${i},${j}" tabindex="0" role="button"`,1);html+='</g>'}html+='</g>'});cam.innerHTML=html;
 // Separate all connectors from foreground nodes, preserving tier animations.
 const ns='http://www.w3.org/2000/svg';
 const wires=document.createElementNS(ns,'g');
@@ -1731,34 +1803,172 @@ cam.prepend(wires);
 function transform(){let s=base.s*zoom;cam.style.transform=`translate(${500+panX-(500-base.x)*s}px,${360+panY-(360-base.y)*s}px) scale(${s})`}function select(i){if(!current())return;selected=i;zoom=1;panX=panY=0;cam.querySelectorAll('.branch').forEach(b=>{const j=Number(b.dataset.wireBranch ?? b.id.slice(6));b.classList.toggle('open',i===j);b.inert=i!==j; b.querySelectorAll('[tabindex]').forEach(n=>n.setAttribute('tabindex',i===j?'0':'-1'))});if(i<0)base={x:0,y:0,s:1.18};else{let a=areas[i],l=Math.hypot(a[2],a[3]),cx=a.x+a[2]/l*300,cy=a.y+a[3]/l*300;base={x:500-cx,y:360-cy,s:.65}}transform();hint.textContent=i<0?'Single-click an expertise area to expand · Double-click to collapse · Drag to pan':areas[i][0]+' · Click a mastery hexagon for sessions · Double-click expertise to collapse · Drag to pan'}
 cam.querySelectorAll('[data-area]').forEach(el=>{let i=+el.dataset.area;el.onclick=()=>{clearTimeout(timer);timer=setTimeout(()=>select(i),280)};el.ondblclick=e=>{e.preventDefault();clearTimeout(timer);select(-1)};el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();select(selected===i?-1:i)}}});function showTier(i,j){if(current())openNodeMo(cpNodes.indexOf(areas[i][5][j]));}
 cam.querySelectorAll('[data-tier]').forEach(el=>{const f=()=>showTier(...el.dataset.tier.split(',').map(Number));el.onclick=f;el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();f();}}});
-cam.querySelectorAll('[data-session]').forEach(el=>{const f=()=>{if(!current())return;const [i,j,k]=el.dataset.session.split(',').map(Number);const n=areas[i][5][j],session=(n.sessions||[]).filter(s=>s.qualifies_for_mastery===true)[k];if(!session)return;setText('m-ni-icon','✓');setText('m-ni-title',session.title);setText('m-ni-body',session.description||'');setHtml('m-ni-prog',`<p>${esc(n.area_of_expertise)} · ${esc(n.mastery_label)}</p><p>${esc(fmtDate(session.scheduled_start))} · ${esc(session.duration_minutes)} minutes</p><p>Verified qualifying attendance · ${k>=thresholds[j]?'Additional accomplishment':'Mastery session'}</p>`);++cpDetailGeneration;openMo('m-node-modal');};el.onclick=f;el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();f();}}});
+cam.querySelectorAll('[data-session]').forEach(el=>{const f=()=>{if(!current())return;const [i,j,k]=el.dataset.session.split(',').map(Number);const n=areas[i][5][j],session=qualifyingSessions(n)[k];if(!session)return;setText('m-ni-icon','✓');setText('m-ni-title',session.title);setText('m-ni-body',session.description||'');setHtml('m-ni-prog',`<p>${esc(n.area_of_expertise)} · ${esc(n.mastery_label)}</p><p>${esc(fmtDate(session.scheduled_start))} · ${esc(session.duration_minutes)} minutes</p><p>${sandboxMode?'Sandbox test achievement':'Verified qualifying attendance'} · ${k>=thresholds[j]?'Additional accomplishment':sandboxMode?'Test session':'Mastery session'}</p>`);++cpDetailGeneration;openMo('m-node-modal');};el.onclick=f;el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();f();}}});
 root.querySelector('[data-zoom="plus"]').onclick=()=>{zoom=Math.min(2.5,zoom*1.2);transform()};root.querySelector('[data-zoom="minus"]').onclick=()=>{zoom=Math.max(.35,zoom/1.2);transform()};root.querySelector('[data-zoom="reset"]').onclick=()=>{zoom=1;panX=panY=0;transform()};let drag;map.onpointerdown=e=>{if(e.target.closest('.node'))return;drag=[e.clientX,e.clientY,panX,panY];map.setPointerCapture(e.pointerId);cam.classList.add('drag')};map.onpointermove=e=>{if(!drag)return;let r=map.getBoundingClientRect(),factor=Math.max(1000/r.width,720/r.height);panX=drag[2]+(e.clientX-drag[0])*factor;panY=drag[3]+(e.clientY-drag[1])*factor;transform()};map.onpointerup=map.onpointercancel=()=>{drag=null;cam.classList.remove('drag')};select(-1);
 
 }
 async function openNodeMo(i) {
-  const n=cpNodes[i], context=cpContext, request=++cpDetailGeneration;
+  const n = cpNodes[i];
+  const context = cpContext;
+  const request = ++cpDetailGeneration;
+
   if (!n || !isCurrentMemberPaymentContext(context)) return;
-  setText('m-ni-icon',''); setText('m-ni-title',n.mastery_label+' · '+n.area_of_expertise);
-  setText('m-ni-body',n.description || ''); setText('m-ni-prog','Loading sessions…');
+
+  setText('m-ni-icon', '');
+  setText('m-ni-title', n.mastery_label + ' · ' + n.area_of_expertise);
+  setText('m-ni-body', n.description || '');
+  setText('m-ni-prog', 'Loading sessions…');
 
   openMo('m-node-modal');
+
   try {
-    const detail=await rpc('member_career_path_session_details',{p_node_id:n.node_id});
-    if (!await verifyMemberPaymentContext(context) || request!==cpDetailGeneration) return;
-    if(detail?.node_id!==n.node_id) throw new Error('Invalid tier response');
-    setHtml('m-ni-prog',`<p><strong>${esc(detail.progress_percentage)}%</strong> · ${esc(detail.remaining_qualifying_sessions)} qualifying sessions remaining</p><p>${detail.is_locked?'Complete the preceding tier before registration.':'At least 80% verified attendance is required per qualifying session.'}</p><p>Additional accomplishments: ${esc(detail.additional_accomplishments)}</p><h4>${detail.status==='COMPLETED'?'Additional sessions':'Available sessions'}</h4><div class="cp-sessions"></div>`);
-    const host=document.querySelector('#m-ni-prog .cp-sessions');
-    for(const s of (detail.sessions || []).filter(s=>s.is_available || s.is_registered && ['Upcoming','Live'].includes(s.session_status))) {
-      const card=document.createElement('div'); card.className='cp-session';
-      card.innerHTML=`<strong>${esc(s.title)}</strong><p>${esc(fmtDate(s.scheduled_start))} · ${esc(fmtTime(s.scheduled_start))}</p><p>${esc(s.speaker_name || 'Speaker to be announced')} · Capacity ${esc(s.capacity)} · ${esc(fmtMoney(s.admission_fee))}</p><p>${esc(s.session_status)}${s.qualifies_for_mastery?' · Mastery credited':''}</p>`;
-      const b=document.createElement('button'); b.className='btn btn-outline btn-sm';
-      b.textContent=s.is_registered?'View registered session':detail.is_locked?'Locked':s.can_request_registration?'View session / Register':'Unavailable';
-      b.disabled=detail.is_locked || (!s.is_registered && !s.can_request_registration);
-      b.onclick=()=>{if(!isCurrentMemberPaymentContext(context))return; if(!(md().upcoming||[]).some(x=>x.session_id===s.session_id)){showToast('View this session in your Session history or refresh your dashboard.','info');return;} closeMo('m-node-modal');openSessionView(s.session_id);};
-      card.append(b);host.append(card);
+    const detail = await rpc(
+      'member_career_path_session_details',
+      { p_node_id: n.node_id }
+    );
+
+    if (!await verifyMemberPaymentContext(context)
+        || request !== cpDetailGeneration) return;
+
+    if (detail?.node_id !== n.node_id) {
+      throw new Error('Invalid tier response');
     }
-    if(!host.children.length) host.textContent='No sessions available for this tier yet.';
-  } catch(error) { if(request===cpDetailGeneration && isCurrentMemberPaymentContext(context))setText('m-ni-prog','Unable to load sessions. Close and retry.'); }
+
+    const sandbox = detail.sandbox_progress;
+    const testEnabled =
+      sandbox?.sandbox_progression_enabled === true;
+
+    const sandboxHtml = testEnabled ? `
+      <div class="cp-session">
+        <strong>Sandbox test progression</strong>
+        <p><strong>${esc(sandbox.sandbox_progress_percentage)}%</strong>
+          · ${esc(sandbox.sandbox_qualifying_session_count)}
+          / ${esc(sandbox.sandbox_required_completion_count)}
+          qualifying test sessions
+        </p>
+        <p>${esc(sandbox.sandbox_remaining_qualifying_sessions)}
+          qualifying test sessions remaining</p>
+        <p>${sandbox.sandbox_is_locked
+          ? 'Complete the preceding sandbox tier.'
+          : 'Sandbox tier unlocked.'}</p>
+        <p>Additional test accomplishments:
+          ${esc(sandbox.sandbox_additional_accomplishments)}</p>
+        <p>Test achievements do not count toward permanent mastery.</p>
+      </div>` : '';
+
+    setHtml('m-ni-prog', `
+      <p><strong>Permanent mastery:
+        ${esc(detail.progress_percentage)}%</strong>
+        · ${esc(detail.remaining_qualifying_sessions)}
+        qualifying sessions remaining
+      </p>
+      <p>${detail.is_locked
+        ? 'Permanent mastery tier locked.'
+        : 'At least 80% verified attendance is required.'}</p>
+      <p>Additional accomplishments:
+        ${esc(detail.additional_accomplishments)}</p>
+      ${sandboxHtml}
+      <div class="cp-sessions">
+        <h4>Completed sessions</h4>
+        <div class="cp-completed-list"></div>
+        <h4>Available sessions</h4>
+        <div class="cp-available-list"></div>
+      </div>
+    `);
+
+    const completedHost = document.querySelector(
+      '#m-ni-prog .cp-completed-list'
+    );
+
+    const availableHost = document.querySelector(
+      '#m-ni-prog .cp-available-list'
+    );
+
+    for (const s of (detail.sessions || [])) {
+      const completed =
+        s.session_status === 'Completed'
+        && s.is_registered === true;
+
+      const available =
+        ['Upcoming', 'Live'].includes(s.session_status)
+        && (s.is_available === true || s.is_registered === true);
+
+      if (!completed && !available) continue;
+
+      const card = document.createElement('div');
+      card.className = 'cp-session';
+
+      const credit = s.qualifies_for_mastery === true
+        ? ' · Mastery credited'
+        : testEnabled && s.qualifies_for_sandbox_progress === true
+          ? ' · Sandbox progression credited'
+          : completed
+            ? ' · No mastery credit'
+            : '';
+
+      card.innerHTML = `
+        <strong>${esc(s.title)}</strong>
+        <p>${esc(fmtDate(s.scheduled_start))}
+          · ${esc(fmtTime(s.scheduled_start))}</p>
+        <p>${esc(s.speaker_name || 'Speaker to be announced')}
+          · Capacity ${esc(s.capacity)}
+          · ${esc(fmtMoney(s.admission_fee))}</p>
+        <p>${esc(s.session_status)}${credit}</p>
+      `;
+
+      if (completed) {
+        completedHost.append(card);
+        continue;
+      }
+
+      const b = document.createElement('button');
+      b.className = 'btn btn-outline btn-sm';
+
+      b.textContent = s.is_registered
+        ? 'View registered session'
+        : s.can_request_registration === true
+          ? 'View session / Register'
+          : 'Unavailable / Locked';
+
+      b.disabled =
+        !s.is_registered && s.can_request_registration !== true;
+
+      b.onclick = () => {
+        if (!isCurrentMemberPaymentContext(context)
+            || request !== cpDetailGeneration) return;
+
+        if (!(md().upcoming || []).some(
+          x => x.session_id === s.session_id
+        )) {
+          showToast(
+            'View your Session history or refresh your dashboard.',
+            'info'
+          );
+          return;
+        }
+
+        closeMo('m-node-modal');
+        openSessionView(s.session_id);
+      };
+
+      card.append(b);
+      availableHost.append(card);
+    }
+
+    if (!completedHost.children.length) {
+      completedHost.textContent = 'No completed sessions yet.';
+    }
+
+    if (!availableHost.children.length) {
+      availableHost.textContent = 'No available sessions for this tier yet.';
+    }
+
+  } catch (error) {
+    if (request === cpDetailGeneration
+        && isCurrentMemberPaymentContext(context)) {
+      setText('m-ni-prog', 'Unable to load sessions. Close and retry.');
+    }
+  }
 }
 
 // ── Attendance page ──
