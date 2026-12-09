@@ -294,7 +294,7 @@
     <div id="mp-home" class="page active">
       <div class="m-welcome-card">
         <div class="m-wt"><h2 id="m-welcome-name">Hi! 👋</h2><p>Ready to take the next step in your HR journey today?</p><div class="m-wdate" id="m-today"></div></div>
-        <div class="m-bot-bubble" onclick="toggleBot()"><div class="m-bot-av">🤖</div><div style="font-size:12px;"><strong style="display:block;">GameBot</strong>How can I help?</div></div>
+        <div class="m-bot-bubble" onclick="toggleBot()"><div class="m-bot-av">🤖</div><div style="font-size:12px;"><strong style="display:block;">ChatBot</strong>How can I help?</div></div>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;"><div style="font-family:var(--font-h);font-size:14px;font-weight:700;">📊 Analytics Overview</div></div>
       <div class="m-ag">
@@ -1698,14 +1698,14 @@
 <div class="bot-panel" id="bot-panel">
   <div class="bh">
     <div class="bav">🤖</div>
-    <div><div style="font-weight:700;font-size:14px;">GameBot</div><div style="font-size:11px;color:var(--t3);" id="bot-role-label">AI Assistant</div></div>
+    <div><div style="font-weight:700;font-size:14px;">ChatBot</div><div style="font-size:11px;color:var(--t3);" id="bot-role-label">AI Assistant</div></div>
     <button onclick="toggleBot()" style="margin-left:auto;background:none;border:none;cursor:pointer;color:var(--t3);font-size:16px;">✕</button>
   </div>
   <!-- GameBot answers from the live data already loaded on this page (see sendBot() in script.js) -->
-  <div class="bmsgs" id="bot-msgs"><div class="bmsg b" id="bot-greeting">Hi! 👋 I'm GameBot. How can I help?</div></div>
+  <div class="bmsgs" id="bot-msgs"><div class="bmsg b" id="bot-greeting">Hi! 👋 I'm ChatBot. How can I help?</div></div>
   <div class="bqp" id="bot-qp"></div>
   <div class="bir">
-    <input class="binput" placeholder="Ask GameBot..." id="bot-in" onkeydown="if(event.key==='Enter')sendBot(this.value)">
+    <input class="binput" placeholder="Ask ChatBot..." id="bot-in" onkeydown="if(event.key==='Enter')sendBot(this.value)">
     <button class="bot-send" onclick="sendBot(document.getElementById('bot-in').value)"><svg width="13" height="13" fill="white" viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg></button>
   </div>
 </div>
